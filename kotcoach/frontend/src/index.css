@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+:root {
+  --kotcoach-bg: #F8FAFC;
+  --kotcoach-surface: #FFFFFF;
+  --kotcoach-primary: #2563EB;
+  --kotcoach-dark: #1E3A8A;
+}
+
+body {
+  background-color: var(--kotcoach-bg);
+  font-family: 'Inter', 'Sarabun', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
