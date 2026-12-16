@@ -1,16 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import DebugLogModal from '../components/DebugLogModal'
 import ProfileModal from '../components/ProfileModal'
-import { sendChatMessage } from '../services/api'
+import {
+  deleteChatSession,
+  fetchSessionMessages,
+  fetchStudentSessions,
+  renameChatSession,
+  sendChatMessageStream,
+} from '../services/api'
 
 const STUDENT_STORAGE_KEY = 'kotcoach_student'
+const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024 // 4MB
+
+const QUICK_REPLIES = [
+  'ยังไม่เข้าใจ สอนอีกครั้งแบบง่ายๆ หน่อย',
+  'ช่วยถอดรหัส Error นี้ให้หน่อย',
+  'ขอคำใบ้เพิ่มอีกนิด',
+  'อธิบายแนวคิดเรื่องนี้แบบง่ายๆ',
+  'ลองแก้แล้วแต่ยังขึ้น Error เดิม',
+]
 
 /**
- * Render inline Markdown tokens (bold **text** and inline code `code`) safely as React elements.
+ * Render inline Markdown tokens (bold **text** and inline code `code`) safely.
  *
- * @param {string} text - Plain line of Markdown text.
- * @returns {Array<JSX.Element | string>} Rendered inline nodes.
+ * @param {string} text
+ * @returns {Array<JSX.Element | string>}
  */
 function render_inline_markdown(text) {
   const token_regex = /(\*\*[^*]+\*\*|`[^`]+`)/g
@@ -39,12 +54,12 @@ function render_inline_markdown(text) {
 }
 
 /**
- * Render KotCoach's structured Markdown response (headings, fenced code blocks, lists, paragraphs).
+ * Render KotCoach's structured Markdown response cleanly.
  *
- * @param {{ content: string }} props - Markdown content to render.
- * @returns {JSX.Element} Formatted Markdown block.
+ * @param {{ content: string, isStreaming?: boolean }} props
+ * @returns {JSX.Element}
  */
-function MarkdownMessage({ content }) {
+function MarkdownMessage({ content, isStreaming = false }) {
   const lines = content.split('\n')
   const elements = []
   let i = 0
@@ -139,24 +154,103 @@ function MarkdownMessage({ content }) {
     i += 1
   }
 
-  return <div className="space-y-0.5">{elements}</div>
+  return (
+    <div className="space-y-0.5">
+      {elements}
+      {isStreaming && (
+        <span className="inline-block w-2 h-4 ml-1 bg-[#2563EB] align-middle animate-pulse rounded-xs" />
+      )}
+    </div>
+  )
 }
 
 /**
- * Left Panel: Code & Error input form for submitting Kotlin problems to KotCoach.
- *
- * @param {{
- *   activity_name: string,
- *   on_activity_change: (val: string) => void,
- *   kotlin_code: string,
- *   on_code_change: (val: string) => void,
- *   error_log: string,
- *   on_error_change: (val: string) => void,
- *   on_analyze: (e: React.FormEvent<HTMLFormElement>) => void,
- *   is_loading: boolean,
- *   has_session: boolean
- * }} props - Controlled form state and submit handler.
- * @returns {JSX.Element} CodeErrorPanel component.
+ * Leftmost Multi-Chat Sidebar showing all past sessions for the logged-in student.
+ */
+function SessionsSidebar({
+  sessions,
+  active_session_id,
+  on_select_session,
+  on_rename_session,
+  on_delete_session,
+  on_new_chat,
+  is_loading_sessions,
+}) {
+  return (
+    <aside className="w-64 shrink-0 bg-[#FFFFFF] border-r border-slate-200 flex flex-col h-full">
+      <div className="p-3 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={on_new_chat}
+          className="w-full rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] text-white font-semibold py-2 px-3 text-xs sm:text-sm shadow-xs transition cursor-pointer"
+        >
+          + แชตใหม่
+        </button>
+      </div>
+
+      <div className="px-3 pt-3 pb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase tracking-wide">
+        <span>ประวัติแชตทั้งหมด</span>
+        <span>{sessions.length}</span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+        {is_loading_sessions ? (
+          <p className="text-xs text-slate-400 text-center py-6">กำลังโหลด...</p>
+        ) : sessions.length === 0 ? (
+          <p className="text-xs text-slate-400 text-center py-6 px-2">
+            ยังไม่มีประวัติแชต<br />เริ่มพิมพ์คุยได้เลย
+          </p>
+        ) : (
+          sessions.map((s) => {
+            const is_active = Number(active_session_id) === Number(s.id)
+            return (
+              <div
+                key={s.id}
+                className={`group flex items-center gap-1 rounded-xl px-2.5 py-2 transition border ${
+                  is_active
+                    ? 'bg-blue-50 border-blue-200 text-[#1E3A8A]'
+                    : 'bg-transparent border-transparent hover:bg-slate-50 text-slate-700'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => on_select_session(s)}
+                  className="flex-1 min-w-0 text-left cursor-pointer"
+                >
+                  <div className="text-xs font-semibold truncate">{s.activity_name}</div>
+                  <div className="text-[10px] font-mono text-slate-400 mt-0.5 truncate">
+                    {String(s.created_at || '').slice(0, 16).replace('T', ' ')}
+                  </div>
+                </button>
+                <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => on_rename_session(s)}
+                    title="เปลี่ยนชื่อแชต"
+                    className="rounded-md p-1 text-xs hover:bg-blue-100 text-slate-500 hover:text-[#1E3A8A] cursor-pointer"
+                  >
+                    ✏️
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => on_delete_session(s)}
+                    title="ลบแชต"
+                    className="rounded-md p-1 text-xs hover:bg-red-100 text-slate-500 hover:text-red-600 cursor-pointer"
+                  >
+                    🗑️
+                  </button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </aside>
+  )
+}
+
+/**
+ * Resizable Left Panel: Code & Error input form.
  */
 function CodeErrorPanel({
   activity_name,
@@ -172,73 +266,64 @@ function CodeErrorPanel({
   return (
     <section className="flex flex-col bg-[#FFFFFF] rounded-2xl border border-slate-200 shadow-sm overflow-hidden h-full">
       <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
-        <h2 className="text-sm font-bold text-[#1E3A8A]">
-          ส่งโค้ด Kotlin และข้อความ Error
-        </h2>
+        <h2 className="text-sm font-bold text-[#1E3A8A]">ส่งโค้ด Kotlin และข้อความ Error</h2>
         <p className="text-xs text-slate-500 mt-0.5">
-          วางโค้ดที่มีปัญหาพร้อม Logcat / Compiler Error เพื่อให้ KotCoach ช่วยวิเคราะห์
+          วางโค้ดที่มีปัญหาพร้อม Logcat / Compiler Error (ปรับขนาดกล่องได้)
         </p>
       </div>
 
-      <form onSubmit={on_analyze} className="flex-1 flex flex-col gap-4 p-5 overflow-y-auto">
+      <form onSubmit={on_analyze} className="flex-1 flex flex-col gap-3.5 p-4 overflow-y-auto">
         <div>
-          <label
-            htmlFor="activity_name"
-            className="block text-xs font-semibold text-slate-700 mb-1.5"
-          >
-            ชื่อใบงาน / โจทย์ PBL
+          <label htmlFor="activity_name" className="block text-xs font-semibold text-slate-700 mb-1.5">
+            เรื่องที่กำลังเรียนในคาบนี้
           </label>
           <input
             id="activity_name"
             type="text"
             value={activity_name}
             onChange={(e) => on_activity_change(e.target.value)}
-            placeholder="เช่น ใบงานที่ 3: การสร้างแอปคำนวณเกรดด้วย Android Studio"
+            placeholder="เช่น การใช้ if-else, Loop หรือ Null Safety ใน Android Studio"
             disabled={is_loading}
             className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none transition"
           />
         </div>
 
-        <div className="flex-1 flex flex-col min-h-[160px]">
-          <label
-            htmlFor="kotlin_code"
-            className="block text-xs font-semibold text-slate-700 mb-1.5"
-          >
+        <div className="flex flex-col">
+          <label htmlFor="kotlin_code" className="block text-xs font-semibold text-slate-700 mb-1.5">
             โค้ด Kotlin ที่มีปัญหา
           </label>
           <textarea
             id="kotlin_code"
+            rows={7}
             value={kotlin_code}
             onChange={(e) => on_code_change(e.target.value)}
             placeholder="วางโค้ด Kotlin ที่เกิดปัญหาที่นี่..."
             disabled={is_loading}
             spellCheck={false}
-            className="flex-1 w-full rounded-xl border border-slate-300 bg-[#F8FAFC] p-3.5 font-mono text-xs text-slate-900 placeholder-slate-400 focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none resize-none leading-relaxed transition"
+            className="w-full min-h-[120px] rounded-xl border border-slate-300 bg-[#F8FAFC] p-3 font-mono text-xs text-slate-900 placeholder-slate-400 focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none resize-y leading-relaxed transition"
           />
         </div>
 
-        <div className="flex-1 flex flex-col min-h-[120px]">
-          <label
-            htmlFor="error_log"
-            className="block text-xs font-semibold text-slate-700 mb-1.5"
-          >
+        <div className="flex flex-col">
+          <label htmlFor="error_log" className="block text-xs font-semibold text-slate-700 mb-1.5">
             ข้อความ Error จาก Android Studio / Logcat
           </label>
           <textarea
             id="error_log"
+            rows={5}
             value={error_log}
             onChange={(e) => on_error_change(e.target.value)}
             placeholder="เช่น Unresolved reference: findViewById หรือ NullPointerException..."
             disabled={is_loading}
             spellCheck={false}
-            className="flex-1 w-full rounded-xl border border-slate-300 bg-[#F8FAFC] p-3.5 font-mono text-xs text-red-700 placeholder-slate-400 focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none resize-none leading-relaxed transition"
+            className="w-full min-h-[90px] rounded-xl border border-slate-300 bg-[#F8FAFC] p-3 font-mono text-xs text-red-700 placeholder-slate-400 focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none resize-y leading-relaxed transition"
           />
         </div>
 
         <button
           type="submit"
           disabled={is_loading}
-          className="w-full rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-2.5 px-4 text-sm shadow-sm transition cursor-pointer"
+          className="mt-auto w-full rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold py-2.5 px-4 text-sm shadow-sm transition cursor-pointer"
         >
           {is_loading
             ? 'กำลังส่งให้ KotCoach วิเคราะห์...'
@@ -252,29 +337,24 @@ function CodeErrorPanel({
 }
 
 /**
- * Right Panel: Scrollable chat conversation with KotCoach and follow-up input box.
- *
- * @param {{
- *   messages: Array<{ id: string, sender: 'user' | 'ai', content: string }>,
- *   follow_up_text: string,
- *   on_follow_up_change: (val: string) => void,
- *   on_send_follow_up: (e: React.FormEvent<HTMLFormElement>) => void,
- *   is_loading: boolean,
- *   has_session: boolean,
- *   chat_error: string
- * }} props - Chat state and handlers.
- * @returns {JSX.Element} ChatWindow component.
+ * Right Panel: Realtime Streaming ChatWindow with File/Image Attachments.
  */
 function ChatWindow({
   messages,
   follow_up_text,
   on_follow_up_change,
   on_send_follow_up,
+  on_quick_reply,
+  on_retry_message,
+  attachment,
+  on_file_select,
+  on_clear_attachment,
   is_loading,
   has_session,
   chat_error,
 }) {
   const bottom_ref = useRef(null)
+  const file_input_ref = useRef(null)
 
   useEffect(() => {
     bottom_ref.current?.scrollIntoView({ behavior: 'smooth' })
@@ -286,7 +366,7 @@ function ChatWindow({
         <div>
           <h2 className="text-sm font-bold text-[#1E3A8A]">ห้องสนทนากับ KotCoach</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            AI Coach จะช่วยถอดรหัส Error ชี้จุดตรวจสอบ และตั้งคำถามชวนคิดทีละขั้น
+            พิมพ์ถาม แนบรูป Error หรือส่งโค้ดได้ทันที — ตอบกลับแบบ Realtime
           </p>
         </div>
         {has_session && (
@@ -302,12 +382,9 @@ function ChatWindow({
             <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center mb-4">
               <span className="text-xl font-extrabold text-[#2563EB]">KC</span>
             </div>
-            <h3 className="text-base font-bold text-[#1E3A8A]">
-              พร้อมช่วยดีบักโค้ด Kotlin แล้ว!
-            </h3>
+            <h3 className="text-base font-bold text-[#1E3A8A]">พร้อมช่วยดีบักและสอน Kotlin แล้ว!</h3>
             <p className="mt-1.5 text-sm text-slate-500 max-w-md leading-relaxed">
-              กรอกชื่อใบงาน วางโค้ด Kotlin และข้อความ Error จาก Android Studio ทางด้านซ้าย
-              แล้วกด <strong className="text-slate-700">ส่งให้ KotCoach วิเคราะห์</strong>
+              พิมพ์คำถามหรือแนบรูปหน้าจอ Error ด้านล่างได้ทันที หรือวางโค้ด Kotlin ทางด้านซ้าย
             </p>
           </div>
         ) : (
@@ -324,40 +401,83 @@ function ChatWindow({
                 }`}
               >
                 <div
-                  className={`text-[11px] font-semibold mb-1 ${
+                  className={`text-[11px] font-semibold mb-1 flex items-center gap-2 ${
                     msg.sender === 'user' ? 'text-blue-100' : 'text-[#2563EB]'
                   }`}
                 >
-                  {msg.sender === 'user' ? 'คุณ' : 'KotCoach'}
+                  <span>{msg.sender === 'user' ? 'คุณ' : 'KotCoach'}</span>
+                  {msg.isStreaming && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-normal text-slate-400">
+                      <span className="inline-block w-3 h-3 rounded-full border-2 border-[#2563EB] border-t-transparent animate-spin" />
+                      กำลังตอบ...
+                    </span>
+                  )}
                 </div>
                 {msg.sender === 'user' ? (
-                  <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
-                    {msg.content}
-                  </p>
+                  <div>
+                    {msg.imagePreview && (
+                      <img
+                        src={msg.imagePreview}
+                        alt="แนบรูปภาพ"
+                        className="mb-2 max-h-48 rounded-lg border border-blue-300/50 object-contain bg-white"
+                      />
+                    )}
+                    <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
+                      {msg.content}
+                    </p>
+                    {msg.status === 'failed' && (
+                      <div className="mt-2 pt-2 border-t border-blue-400/40 flex items-center justify-between gap-2 text-xs">
+                        <span className="text-red-100">ส่งไม่สำเร็จ</span>
+                        <button
+                          type="button"
+                          onClick={() => on_retry_message(msg)}
+                          disabled={is_loading}
+                          className="rounded-lg bg-white text-[#1E3A8A] hover:bg-blue-50 font-semibold px-2.5 py-1 transition cursor-pointer disabled:opacity-50"
+                        >
+                          ส่งซ้ำอีกครั้ง
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <MarkdownMessage content={msg.content} />
+                  <div>
+                    <MarkdownMessage content={msg.content} isStreaming={Boolean(msg.isStreaming)} />
+                    {!msg.isStreaming && (
+                      <div className="mt-2.5 pt-2 border-t border-slate-100 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={is_loading}
+                          onClick={() =>
+                            on_quick_reply(
+                              'ยังไม่เข้าใจคำอธิบายเมื่อสักครู่ ช่วยสอนและอธิบายอีกครั้งด้วยภาษาที่ง่ายขึ้นพร้อมยกตัวอย่างเปรียบเทียบทีละขั้นหน่อยครับ'
+                            )
+                          }
+                          className="rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] text-xs font-semibold px-2.5 py-1 transition cursor-pointer disabled:opacity-50"
+                        >
+                          🔄 ยังไม่เข้าใจ สอนอีกครั้ง
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
           ))
         )}
 
-        {is_loading && (
+        {is_loading && !messages.some((m) => m.isStreaming) && (
           <div className="flex justify-start">
             <div className="bg-[#FFFFFF] border border-blue-200 rounded-2xl rounded-bl-sm px-4 py-3 shadow-xs flex items-center gap-3">
               <span className="inline-block w-4 h-4 rounded-full border-2 border-[#2563EB] border-t-transparent animate-spin" />
               <span className="text-sm text-slate-600">
-                KotCoach กำลังวิเคราะห์ Error และเตรียมคำแนะนำ...
+                KotCoach กำลังเชื่อมต่อและวิเคราะห์คำตอบ...
               </span>
             </div>
           </div>
         )}
 
         {chat_error && (
-          <div
-            role="alert"
-            className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700"
-          >
+          <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
             {chat_error}
           </div>
         )}
@@ -365,10 +485,68 @@ function ChatWindow({
         <div ref={bottom_ref} />
       </div>
 
+      {/* Quick Replies */}
+      <div className="px-4 pt-2.5 pb-1.5 border-t border-slate-200 bg-slate-50/70 flex flex-wrap gap-1.5">
+        {QUICK_REPLIES.map((qr) => (
+          <button
+            key={qr}
+            type="button"
+            disabled={is_loading}
+            onClick={() => on_quick_reply(qr)}
+            className="rounded-full border border-blue-200 bg-white hover:bg-blue-50 text-[#1E3A8A] text-xs font-medium px-3 py-1 transition cursor-pointer disabled:opacity-50"
+          >
+            ⚡ {qr}
+          </button>
+        ))}
+      </div>
+
+      {/* Attachment Preview Bar */}
+      {attachment && (
+        <div className="px-4 py-2 bg-blue-50/80 border-t border-blue-100 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            {attachment.isImage && attachment.previewUrl && (
+              <img
+                src={attachment.previewUrl}
+                alt={attachment.name}
+                className="w-8 h-8 rounded object-cover border border-blue-200"
+              />
+            )}
+            <span className="font-semibold text-[#1E3A8A] truncate">
+              📎 {attachment.name}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={on_clear_attachment}
+            className="text-slate-500 hover:text-red-600 font-bold px-1.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Chat Composer */}
       <form
         onSubmit={on_send_follow_up}
-        className="p-4 border-t border-slate-200 bg-[#FFFFFF] flex items-end gap-3"
+        className="p-3.5 border-t border-slate-100 bg-[#FFFFFF] flex items-end gap-2.5"
       >
+        <input
+          ref={file_input_ref}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,.kt,.xml,.txt,.gradle,.java,.json"
+          onChange={on_file_select}
+          className="hidden"
+        />
+        <button
+          type="button"
+          disabled={is_loading}
+          onClick={() => file_input_ref.current?.click()}
+          title="แนบรูปหน้าจอหรือไฟล์โค้ด (.png, .jpg, .kt, .xml, .txt)"
+          className="rounded-xl border border-slate-300 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 px-3 py-2.5 text-sm transition cursor-pointer disabled:opacity-50 shrink-0"
+        >
+          📎
+        </button>
+
         <textarea
           rows={2}
           value={follow_up_text}
@@ -376,22 +554,18 @@ function ChatWindow({
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
-              if (has_session && follow_up_text.trim() && !is_loading) {
+              if ((follow_up_text.trim() || attachment) && !is_loading) {
                 on_send_follow_up(e)
               }
             }
           }}
-          disabled={!has_session || is_loading}
-          placeholder={
-            has_session
-              ? 'ถามคำถามเพิ่มเติม หรือวางโค้ดที่ลองแก้ไขแล้ว... (กด Enter เพื่อส่ง)'
-              : 'กรุณาส่งโค้ดและ Error ทางด้านซ้ายก่อนเริ่มสนทนา'
-          }
+          disabled={is_loading}
+          placeholder="พิมพ์คำถาม ปรึกษาเรื่อง Kotlin หรือแนบรูป/ไฟล์... (กด Enter เพื่อส่ง)"
           className="flex-1 rounded-xl border border-slate-300 bg-[#F8FAFC] px-3.5 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-[#2563EB] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none disabled:opacity-60 resize-none transition"
         />
         <button
           type="submit"
-          disabled={!has_session || is_loading || !follow_up_text.trim()}
+          disabled={is_loading || (!follow_up_text.trim() && !attachment)}
           className="rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold px-5 py-2.5 text-sm shadow-sm transition cursor-pointer shrink-0"
         >
           ส่งข้อความ
@@ -402,24 +576,70 @@ function ChatWindow({
 }
 
 /**
- * Main Split-Screen Workspace Page for KotCoach.
- *
- * @param {{ onOpenLogModal?: (context: { session_id: number | null, activity_name: string, error_message: string }) => void }} [props]
- * @returns {JSX.Element | null} Workspace UI.
+ * Main Split-Screen Workspace Page with Multi-Chat Sidebar, Resizable Panels, Realtime Streaming, and File Attachments.
  */
 export default function WorkspacePage({ onOpenLogModal } = {}) {
   const navigate = useNavigate()
   const [student, set_student] = useState(null)
+  const [sessions, set_sessions] = useState([])
+  const [is_loading_sessions, set_is_loading_sessions] = useState(false)
+  const [show_sidebar, set_show_sidebar] = useState(true)
+
   const [session_id, set_session_id] = useState(null)
   const [activity_name, set_activity_name] = useState('')
   const [kotlin_code, set_kotlin_code] = useState('')
   const [error_log, set_error_log] = useState('')
   const [messages, set_messages] = useState([])
   const [follow_up_text, set_follow_up_text] = useState('')
+  const [attachment, set_attachment] = useState(null)
+
   const [is_loading, set_is_loading] = useState(false)
   const [chat_error, set_chat_error] = useState('')
   const [is_log_modal_open, set_is_log_modal_open] = useState(false)
   const [is_profile_modal_open, set_is_profile_modal_open] = useState(false)
+
+  // Resizable split-panel state (percentage width for CodeErrorPanel)
+  const [left_panel_pct, set_left_panel_pct] = useState(40)
+  const split_container_ref = useRef(null)
+  const is_dragging_ref = useRef(false)
+
+  useEffect(() => {
+    function handle_mouse_move(e) {
+      if (!is_dragging_ref.current || !split_container_ref.current) return
+      const rect = split_container_ref.current.getBoundingClientRect()
+      const next_pct = ((e.clientX - rect.left) / rect.width) * 100
+      set_left_panel_pct(Math.min(65, Math.max(22, next_pct)))
+    }
+    function handle_mouse_up() {
+      is_dragging_ref.current = false
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+    }
+    window.addEventListener('mousemove', handle_mouse_move)
+    window.addEventListener('mouseup', handle_mouse_up)
+    return () => {
+      window.removeEventListener('mousemove', handle_mouse_move)
+      window.removeEventListener('mouseup', handle_mouse_up)
+    }
+  }, [])
+
+  function start_resizing() {
+    is_dragging_ref.current = true
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }
+
+  async function refresh_sessions(student_id) {
+    set_is_loading_sessions(true)
+    try {
+      const res = await fetchStudentSessions(student_id)
+      set_sessions(Array.isArray(res.sessions) ? res.sessions : [])
+    } catch {
+      // non-fatal
+    } finally {
+      set_is_loading_sessions(false)
+    }
+  }
 
   useEffect(() => {
     const raw = localStorage.getItem(STUDENT_STORAGE_KEY)
@@ -434,36 +654,180 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
         return
       }
       set_student(parsed)
+      refresh_sessions(Number(parsed.id))
+
+      const saved_ws = localStorage.getItem(`kotcoach_workspace_${parsed.id}`)
+      if (saved_ws) {
+        try {
+          const ws = JSON.parse(saved_ws)
+          if (ws.session_id) set_session_id(ws.session_id)
+          if (ws.activity_name) set_activity_name(ws.activity_name)
+          if (ws.kotlin_code) set_kotlin_code(ws.kotlin_code)
+          if (ws.error_log) set_error_log(ws.error_log)
+          if (Array.isArray(ws.messages)) set_messages(ws.messages)
+        } catch {
+          localStorage.removeItem(`kotcoach_workspace_${parsed.id}`)
+        }
+      }
     } catch {
       localStorage.removeItem(STUDENT_STORAGE_KEY)
       navigate('/login', { replace: true })
     }
   }, [navigate])
 
-  /**
-   * Format and submit initial Kotlin code + error to KotCoach.
-   *
-   * @param {React.FormEvent<HTMLFormElement>} event - Form submit event.
-   * @returns {Promise<void>}
-   */
+  useEffect(() => {
+    if (!student?.id) return
+    const key = `kotcoach_workspace_${student.id}`
+    if (!session_id && !activity_name && !kotlin_code && !error_log && messages.length === 0) {
+      localStorage.removeItem(key)
+      return
+    }
+    const serializable_messages = messages.map(({ isStreaming, imagePreview, ...rest }) => rest)
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        session_id,
+        activity_name,
+        kotlin_code,
+        error_log,
+        messages: serializable_messages,
+      })
+    )
+  }, [student?.id, session_id, activity_name, kotlin_code, error_log, messages])
+
+  const latest_user_question = useMemo(() => {
+    const user_msgs = messages.filter((m) => m.sender === 'user')
+    return user_msgs.length > 0 ? user_msgs[user_msgs.length - 1].content : ''
+  }, [messages])
+
+  async function handle_select_session(session_item) {
+    if (!student || is_loading) return
+    set_chat_error('')
+    set_is_loading(true)
+    try {
+      const res = await fetchSessionMessages(Number(student.id), Number(session_item.id))
+      set_session_id(Number(res.session.id))
+      set_activity_name(res.session.activity_name || '')
+      set_kotlin_code(res.session.initial_code || '')
+      set_error_log(res.session.initial_error || '')
+      set_messages(
+        (res.messages || []).map((m) => ({
+          id: `db-${m.id}`,
+          sender: m.sender,
+          content: m.content,
+          status: 'sent',
+        }))
+      )
+    } catch (err) {
+      set_chat_error(err.message || 'ไม่สามารถโหลดประวัติแชตได้')
+    } finally {
+      set_is_loading(false)
+    }
+  }
+
+  function handle_file_select(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      set_chat_error('ไฟล์มีขนาดใหญ่เกิน 4MB กรุณาเลือกไฟล์ที่เล็กลง')
+      return
+    }
+
+    const is_image = file.type.startsWith('image/')
+    const reader = new FileReader()
+    if (is_image) {
+      reader.onload = () => {
+        const data_url = String(reader.result || '')
+        const base64 = data_url.split(',')[1] || ''
+        set_attachment({
+          name: file.name,
+          mimeType: file.type,
+          data: base64,
+          previewUrl: data_url,
+          isImage: true,
+        })
+      }
+      reader.readAsDataURL(file)
+    } else {
+      reader.onload = () => {
+        set_attachment({
+          name: file.name,
+          mimeType: file.type || 'text/plain',
+          textContent: String(reader.result || ''),
+          isImage: false,
+        })
+      }
+      reader.readAsText(file)
+    }
+  }
+
+  async function execute_stream_request(payload, user_msg_id) {
+    const ai_msg_id = `ai-${Date.now()}`
+    let ai_inserted = false
+
+    try {
+      const result = await sendChatMessageStream(payload, {
+        onSession: (info) => {
+          if (info.session_id) {
+            set_session_id(info.session_id)
+            if (student?.id) refresh_sessions(Number(student.id))
+          }
+        },
+        onChunk: (chunk_text) => {
+          if (!ai_inserted) {
+            ai_inserted = true
+            set_messages((prev) => [
+              ...prev,
+              { id: ai_msg_id, sender: 'ai', content: chunk_text, isStreaming: true },
+            ])
+          } else {
+            set_messages((prev) =>
+              prev.map((m) =>
+                m.id === ai_msg_id ? { ...m, content: m.content + chunk_text } : m
+              )
+            )
+          }
+        },
+      })
+
+      if (result.session_id) {
+        set_session_id(result.session_id)
+        if (student?.id) refresh_sessions(Number(student.id))
+      }
+
+      set_messages((prev) =>
+        prev.map((m) => (m.id === ai_msg_id ? { ...m, isStreaming: false } : m))
+      )
+    } catch (err) {
+      set_messages((prev) =>
+        prev
+          .filter((m) => m.id !== ai_msg_id)
+          .map((m) => (m.id === user_msg_id ? { ...m, status: 'failed' } : m))
+      )
+      set_chat_error(err.message || 'ส่งข้อความไม่สำเร็จ กรุณากดส่งซ้ำอีกครั้ง')
+    } finally {
+      set_is_loading(false)
+    }
+  }
+
   async function handle_analyze(event) {
     event.preventDefault()
-    console.info(`[${new Date().toISOString()}] [INFO] WorkspacePage handle_analyze started`)
     set_chat_error('')
-
-    if (!student) return
+    if (!student || is_loading) return
 
     const trimmed_activity = activity_name.trim()
     const trimmed_code = kotlin_code.trim()
     const trimmed_error = error_log.trim()
 
     if (!trimmed_activity || !trimmed_code || !trimmed_error) {
-      set_chat_error('กรุณากรอกชื่อใบงาน โค้ด Kotlin และข้อความ Error ให้ครบถ้วน')
+      set_chat_error('กรุณากรอกเรื่องที่เรียน โค้ด Kotlin และข้อความ Error ให้ครบถ้วน')
       return
     }
 
     const formatted_message = [
-      `ใบงาน: ${trimmed_activity}`,
+      `เรื่องที่เรียน: ${trimmed_activity}`,
       '',
       'โค้ด Kotlin:',
       '```kotlin',
@@ -474,171 +838,185 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
       trimmed_error,
     ].join('\n')
 
-    const optimistic_msg = {
-      id: `user-${Date.now()}`,
-      sender: 'user',
-      content: formatted_message,
+    const payload = {
+      student_id: Number(student.id),
+      session_id,
+      activity_name: trimmed_activity,
+      initial_code: trimmed_code,
+      initial_error: trimmed_error,
+      message: formatted_message,
     }
-    set_messages((prev) => [...prev, optimistic_msg])
+
+    const msg_id = `user-${Date.now()}`
+    set_messages((prev) => [
+      ...prev,
+      { id: msg_id, sender: 'user', content: formatted_message, status: 'sent', payload },
+    ])
     set_is_loading(true)
-
-    try {
-      const response = await sendChatMessage({
-        student_id: Number(student.id),
-        session_id,
-        activity_name: trimmed_activity,
-        initial_code: trimmed_code,
-        initial_error: trimmed_error,
-        message: formatted_message,
-      })
-
-      set_session_id(response.session_id)
-      set_messages((prev) => [
-        ...prev,
-        {
-          id: `ai-${Date.now()}`,
-          sender: 'ai',
-          content: response.reply,
-        },
-      ])
-      console.info(`[${new Date().toISOString()}] [INFO] WorkspacePage handle_analyze completed`)
-    } catch (err) {
-      console.error(`[${new Date().toISOString()}] [ERROR] WorkspacePage handle_analyze failed:`, err)
-      set_chat_error(err.message || 'ไม่สามารถเชื่อมต่อ KotCoach ได้ กรุณาลองใหม่')
-    } finally {
-      set_is_loading(false)
-    }
+    await execute_stream_request(payload, msg_id)
   }
 
-  /**
-   * Send a follow-up question or revised code attempt in the active session.
-   *
-   * @param {React.FormEvent} event - Form submit or Enter key event.
-   * @returns {Promise<void>}
-   */
-  async function handle_send_follow_up(event) {
-    event.preventDefault()
-    console.info(`[${new Date().toISOString()}] [INFO] WorkspacePage handle_send_follow_up started`)
+  async function send_text_message(text, current_attachment = null) {
     set_chat_error('')
+    const trimmed = text.trim()
+    if (!student || (!trimmed && !current_attachment) || is_loading) return
 
-    const trimmed = follow_up_text.trim()
-    if (!student || !session_id || !trimmed) return
+    const payload = {
+      student_id: Number(student.id),
+      session_id,
+      activity_name: activity_name.trim() || undefined,
+      initial_code: kotlin_code.trim() || undefined,
+      initial_error: error_log.trim() || undefined,
+      message: trimmed,
+      attachment: current_attachment
+        ? {
+            name: current_attachment.name,
+            mimeType: current_attachment.mimeType,
+            data: current_attachment.data,
+            textContent: current_attachment.textContent,
+            isImage: current_attachment.isImage,
+          }
+        : undefined,
+    }
 
+    const display_text = current_attachment
+      ? `${trimmed}${trimmed ? '\n' : ''}[แนบไฟล์: ${current_attachment.name}]`
+      : trimmed
+
+    const msg_id = `user-${Date.now()}`
     set_messages((prev) => [
       ...prev,
       {
-        id: `user-${Date.now()}`,
+        id: msg_id,
         sender: 'user',
-        content: trimmed,
+        content: display_text,
+        imagePreview: current_attachment?.previewUrl || null,
+        status: 'sent',
+        payload,
       },
     ])
-    set_follow_up_text('')
     set_is_loading(true)
-
-    try {
-      const response = await sendChatMessage({
-        student_id: Number(student.id),
-        session_id,
-        message: trimmed,
-      })
-
-      set_messages((prev) => [
-        ...prev,
-        {
-          id: `ai-${Date.now()}`,
-          sender: 'ai',
-          content: response.reply,
-        },
-      ])
-      console.info(`[${new Date().toISOString()}] [INFO] WorkspacePage handle_send_follow_up completed`)
-    } catch (err) {
-      console.error(`[${new Date().toISOString()}] [ERROR] WorkspacePage handle_send_follow_up failed:`, err)
-      set_chat_error(err.message || 'ส่งข้อความไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
-    } finally {
-      set_is_loading(false)
-    }
+    await execute_stream_request(payload, msg_id)
   }
 
-  /**
-   * Reset current workspace state to start a new Kotlin debugging problem.
-   *
-   * @returns {void}
-   */
+  async function handle_send_follow_up(event) {
+    event.preventDefault()
+    const trimmed = follow_up_text.trim()
+    const attached = attachment
+    if (!trimmed && !attached) return
+    set_follow_up_text('')
+    set_attachment(null)
+    await send_text_message(trimmed, attached)
+  }
+
+  async function handle_retry_message(failed_msg) {
+    if (!student || is_loading) return
+    set_chat_error('')
+    set_is_loading(true)
+
+    set_messages((prev) =>
+      prev.map((m) => (m.id === failed_msg.id ? { ...m, status: 'sent' } : m))
+    )
+
+    const retry_payload = {
+      ...(failed_msg.payload || {
+        student_id: Number(student.id),
+        message: failed_msg.content,
+      }),
+      session_id: session_id ?? failed_msg.payload?.session_id ?? null,
+    }
+
+    await execute_stream_request(retry_payload, failed_msg.id)
+  }
+
   function handle_new_problem() {
-    console.info(`[${new Date().toISOString()}] [INFO] WorkspacePage handle_new_problem`)
     set_session_id(null)
     set_activity_name('')
     set_kotlin_code('')
     set_error_log('')
     set_messages([])
     set_follow_up_text('')
+    set_attachment(null)
     set_chat_error('')
   }
 
-  /**
-   * Trigger Debugging Log modal callback or navigate to log route.
-   *
-   * @returns {void}
-   */
   function handle_open_log() {
-    console.info(`[${new Date().toISOString()}] [INFO] WorkspacePage handle_open_log`)
     if (typeof onOpenLogModal === 'function') {
-      onOpenLogModal({
-        session_id,
-        activity_name,
-        error_message: error_log,
-      })
+      onOpenLogModal({ session_id, activity_name, error_message: error_log })
     } else {
       set_is_log_modal_open(true)
     }
   }
 
-  /**
-   * Clear student session from localStorage and return to LoginPage.
-   *
-   * @returns {void}
-   */
+  async function handle_rename_session(session_item) {
+    if (!student) return
+    const next_name = window.prompt('เปลี่ยนชื่อแชต:', session_item.activity_name || '')
+    if (!next_name || !next_name.trim() || next_name.trim() === session_item.activity_name) return
+
+    try {
+      const res = await renameChatSession(Number(student.id), Number(session_item.id), next_name.trim())
+      set_sessions((prev) =>
+        prev.map((s) => (Number(s.id) === Number(session_item.id) ? res.session : s))
+      )
+      if (Number(session_id) === Number(session_item.id)) {
+        set_activity_name(res.session.activity_name)
+      }
+    } catch (err) {
+      set_chat_error(err.message || 'เปลี่ยนชื่อแชตไม่สำเร็จ')
+    }
+  }
+
+  async function handle_delete_session(session_item) {
+    if (!student) return
+    const confirmed = window.confirm(`ต้องการลบแชต "${session_item.activity_name}" ถาวรใช่หรือไม่?`)
+    if (!confirmed) return
+
+    try {
+      await deleteChatSession(Number(student.id), Number(session_item.id))
+      set_sessions((prev) => prev.filter((s) => Number(s.id) !== Number(session_item.id)))
+      if (Number(session_id) === Number(session_item.id)) {
+        localStorage.removeItem(`kotcoach_workspace_${student.id}`)
+        handle_new_problem()
+      }
+    } catch (err) {
+      set_chat_error(err.message || 'ลบแชตไม่สำเร็จ')
+    }
+  }
+
   function handle_logout() {
-    console.info(`[${new Date().toISOString()}] [INFO] WorkspacePage handle_logout`)
     localStorage.removeItem(STUDENT_STORAGE_KEY)
     navigate('/login', { replace: true })
   }
 
-  /**
-   * Update student state and localStorage when points or profile change.
-   *
-   * @param {Record<string, any>} updated_student - Updated student object.
-   * @returns {void}
-   */
   function handle_profile_updated(updated_student) {
     set_student(updated_student)
     localStorage.setItem(STUDENT_STORAGE_KEY, JSON.stringify(updated_student))
   }
 
-  /**
-   * Update accumulated points after saving a debugging log.
-   *
-   * @param {number} total_points - New total points from backend.
-   * @returns {void}
-   */
   function handle_log_saved(total_points) {
     if (!student) return
     handle_profile_updated({ ...student, points: total_points })
   }
 
-  if (!student) {
-    return null
-  }
+  if (!student) return null
 
   return (
     <div className="h-screen flex flex-col bg-[#F8FAFC] overflow-hidden">
-      <header className="bg-[#FFFFFF] border-b border-slate-200 px-6 py-3 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-4">
+      <header className="bg-[#FFFFFF] border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => set_show_sidebar((prev) => !prev)}
+            title="แสดง/ซ่อนแถบประวัติแชต"
+            className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            ☰
+          </button>
           <span className="text-2xl font-extrabold tracking-tight select-none">
             <span className="text-[#1E3A8A]">Kot</span>
             <span className="text-[#2563EB]">Coach</span>
           </span>
-          <div className="hidden sm:flex items-center gap-2 pl-4 border-l border-slate-200 text-sm">
+          <div className="hidden md:flex items-center gap-2 pl-3 border-l border-slate-200 text-sm">
             <span className="font-semibold text-slate-800">{student.full_name}</span>
             <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600">
               {student.student_code}
@@ -649,64 +1027,99 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          <Link
+            to="/logs"
+            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition"
+          >
+            ประวัติการเรียนรู้
+          </Link>
           <button
             type="button"
             onClick={() => set_is_profile_modal_open(true)}
-            className="rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] font-semibold px-3.5 py-2 text-xs sm:text-sm transition cursor-pointer"
+            className="rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] font-semibold px-3 py-2 text-xs sm:text-sm transition cursor-pointer"
           >
             โปรไฟล์
           </button>
           <button
             type="button"
             onClick={handle_open_log}
-            className="rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] text-white font-semibold px-4 py-2 text-xs sm:text-sm shadow-sm transition cursor-pointer"
+            className="rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] text-white font-semibold px-3.5 py-2 text-xs sm:text-sm shadow-sm transition cursor-pointer"
           >
-            บันทึก Debugging Log
-          </button>
-          <button
-            type="button"
-            onClick={handle_new_problem}
-            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium px-3.5 py-2 text-xs sm:text-sm transition cursor-pointer"
-          >
-            เริ่มโจทย์ใหม่
+            บันทึกการเรียนรู้
           </button>
           <button
             type="button"
             onClick={handle_logout}
-            className="rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100/70 text-red-700 font-medium px-3.5 py-2 text-xs sm:text-sm transition cursor-pointer"
+            className="rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100/70 text-red-700 font-medium px-3 py-2 text-xs sm:text-sm transition cursor-pointer"
           >
             ออกจากระบบ
           </button>
         </div>
       </header>
 
-      <main className="flex-1 min-h-0 p-4 lg:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5">
-        <div className="lg:col-span-5 min-h-0">
-          <CodeErrorPanel
-            activity_name={activity_name}
-            on_activity_change={set_activity_name}
-            kotlin_code={kotlin_code}
-            on_code_change={set_kotlin_code}
-            error_log={error_log}
-            on_error_change={set_error_log}
-            on_analyze={handle_analyze}
-            is_loading={is_loading}
-            has_session={session_id !== null}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {show_sidebar && (
+          <SessionsSidebar
+            sessions={sessions}
+            active_session_id={session_id}
+            on_select_session={handle_select_session}
+            on_rename_session={handle_rename_session}
+            on_delete_session={handle_delete_session}
+            on_new_chat={handle_new_problem}
+            is_loading_sessions={is_loading_sessions}
           />
-        </div>
-        <div className="lg:col-span-7 min-h-0">
-          <ChatWindow
-            messages={messages}
-            follow_up_text={follow_up_text}
-            on_follow_up_change={set_follow_up_text}
-            on_send_follow_up={handle_send_follow_up}
-            is_loading={is_loading}
-            has_session={session_id !== null}
-            chat_error={chat_error}
-          />
-        </div>
-      </main>
+        )}
+
+        <main
+          ref={split_container_ref}
+          className="flex-1 min-w-0 min-h-0 p-4 flex flex-col lg:flex-row gap-3 lg:gap-0 overflow-hidden"
+        >
+          <div
+            style={{ flexBasis: `${left_panel_pct}%` }}
+            className="min-h-0 lg:shrink-0 lg:grow-0 lg:pr-1.5"
+          >
+            <CodeErrorPanel
+              activity_name={activity_name}
+              on_activity_change={set_activity_name}
+              kotlin_code={kotlin_code}
+              on_code_change={set_kotlin_code}
+              error_log={error_log}
+              on_error_change={set_error_log}
+              on_analyze={handle_analyze}
+              is_loading={is_loading}
+              has_session={session_id !== null}
+            />
+          </div>
+
+          {/* Draggable Vertical Resizer (Desktop) */}
+          <div
+            onMouseDown={start_resizing}
+            title="ลากเพื่อปรับขนาดกล่องซ้าย-ขวา"
+            className="hidden lg:flex w-2.5 shrink-0 items-center justify-center cursor-col-resize group"
+          >
+            <div className="w-1 h-12 rounded-full bg-slate-300 group-hover:bg-[#2563EB] transition" />
+          </div>
+
+          <div className="flex-1 min-w-0 min-h-0 lg:pl-1.5">
+            <ChatWindow
+              messages={messages}
+              follow_up_text={follow_up_text}
+              on_follow_up_change={set_follow_up_text}
+              on_send_follow_up={handle_send_follow_up}
+              on_quick_reply={(qr) => send_text_message(qr, null)}
+              on_retry_message={handle_retry_message}
+              attachment={attachment}
+              on_file_select={handle_file_select}
+              on_clear_attachment={() => set_attachment(null)}
+              is_loading={is_loading}
+              has_session={session_id !== null}
+              chat_error={chat_error}
+            />
+          </div>
+        </main>
+      </div>
+
       <DebugLogModal
         isOpen={is_log_modal_open}
         onClose={() => set_is_log_modal_open(false)}
@@ -714,6 +1127,7 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
         sessionId={session_id}
         initialActivityName={activity_name}
         initialErrorMessage={error_log}
+        latestQuestion={latest_user_question}
         onLogSaved={handle_log_saved}
       />
 

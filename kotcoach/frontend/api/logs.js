@@ -14,23 +14,16 @@ export default async function handler(req, res) {
       const student_id = Number(body.student_id || 0)
       const session_id = body.session_id ? Number(body.session_id) : null
       const activity_name = String(body.activity_name || '').trim()
-      const error_message = String(body.error_message || '').trim()
+      const error_message = String(body.error_message || '').trim() || '-'
       const root_cause_self = String(body.root_cause_self || '').trim()
-      const solution_used = String(body.solution_used || '').trim()
+      const solution_used = String(body.solution_used || '').trim() || '-'
       const new_learning = String(body.new_learning || '').trim()
 
-      if (
-        student_id <= 0 ||
-        !activity_name ||
-        !error_message ||
-        !root_cause_self ||
-        !solution_used ||
-        !new_learning
-      ) {
+      if (student_id <= 0 || !activity_name || !root_cause_self || !new_learning) {
         return send_error(
           res,
           400,
-          'student_id, activity_name, error_message, root_cause_self, solution_used, and new_learning are required'
+          'student_id, activity_name, root_cause_self, and new_learning are required'
         )
       }
 
@@ -59,6 +52,18 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET') {
+      const student_id_param = Number(req.query?.student_id || 0)
+      if (student_id_param > 0) {
+        const data = await sql`
+          SELECT id, student_id, session_id, activity_name, error_message,
+                 root_cause_self, solution_used, new_learning, created_at
+          FROM debugging_logs
+          WHERE student_id = ${student_id_param}
+          ORDER BY created_at DESC, id DESC
+        `
+        return send_json(res, 200, { status: 'success', data })
+      }
+
       const admin_passcode = process.env.ADMIN_PASSCODE || 'admin1234'
       const provided = String(req.headers['x-admin-passcode'] || '').trim()
 

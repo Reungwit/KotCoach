@@ -1,0 +1,11 @@
+{
+  "remoteName": "origin",
+  "projects": [
+    {
+      "id": "prj_3uGJjSIefgsAGbW33CwvAWrjAS1U",
+      "name": "kot-coach",
+      "directory": "kotcoach/frontend",
+      "orgId": "team_q1r7nnrdFkUNHf4meCz7CRKz"
+    }
+  ]
+}

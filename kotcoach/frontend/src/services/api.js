@@ -154,6 +154,138 @@ export async function sendChatMessage(payload) {
 }
 
 /**
+ * Send a chat message (with optional attachment) and receive realtime SSE chunks from Gemini.
+ *
+ * @param {Record<string, any>} payload - Chat request payload.
+ * @param {{ onSession?: (info: { session_id: number, activity_name?: string }) => void, onChunk?: (text: string) => void }} callbacks
+ * @returns {Promise<{ session_id: number | null, reply: string }>}
+ */
+export async function sendChatMessageStream(payload, { onSession, onChunk } = {}) {
+  const url = `${API_BASE_URL}/chat`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, stream: true }),
+  })
+
+  if (!response.ok) {
+    let err_msg = `เกิดข้อผิดพลาดจากเซิร์ฟเวอร์ (HTTP ${response.status})`
+    try {
+      const err_json = await response.json()
+      err_msg = err_json.message || err_msg
+    } catch {
+      // ignore
+    }
+    throw new Error(err_msg)
+  }
+
+  const content_type = response.headers.get('content-type') || ''
+  if (!content_type.includes('text/event-stream') || !response.body) {
+    const json = await response.json()
+    if (json.status === 'error') throw new Error(json.message || 'Chat failed')
+    if (onSession && json.session_id) onSession({ session_id: json.session_id })
+    if (onChunk && json.reply) onChunk(json.reply)
+    return { session_id: json.session_id, reply: json.reply }
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let resolved_session_id = payload.session_id ?? null
+  let full_reply = ''
+
+  const process_line = (line) => {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('data:')) return
+    const json_str = trimmed.slice(5).trim()
+    if (!json_str) return
+
+    const event = JSON.parse(json_str)
+    if (event.type === 'session') {
+      resolved_session_id = event.session_id
+      if (onSession) onSession(event)
+    } else if (event.type === 'chunk' && event.text) {
+      full_reply += event.text
+      if (onChunk) onChunk(event.text)
+    } else if (event.type === 'error') {
+      throw new Error(event.message || 'Gemini API error')
+    }
+  }
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) {
+      if (buffer.trim()) {
+        buffer.split('\n').forEach(process_line)
+      }
+      break
+    }
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+    lines.forEach(process_line)
+  }
+
+  return { session_id: resolved_session_id, reply: full_reply }
+}
+
+/**
+ * Fetch all chat sessions belonging to a student.
+ *
+ * @param {number} student_id - Student ID.
+ * @returns {Promise<{ status: string, sessions: Array<Record<string, any>> }>}
+ */
+export async function fetchStudentSessions(student_id) {
+  const params = new URLSearchParams({ student_id: String(student_id) })
+  return request_json(`sessions?${params.toString()}`, { method: 'GET' })
+}
+
+/**
+ * Fetch messages and metadata for a specific chat session.
+ *
+ * @param {number} student_id - Student ID.
+ * @param {number} session_id - Session ID.
+ * @returns {Promise<{ status: string, session: Record<string, any>, messages: Array<Record<string, any>> }>}
+ */
+export async function fetchSessionMessages(student_id, session_id) {
+  const params = new URLSearchParams({
+    student_id: String(student_id),
+    session_id: String(session_id),
+  })
+  return request_json(`sessions?${params.toString()}`, { method: 'GET' })
+}
+
+/**
+ * Rename an existing chat session.
+ *
+ * @param {number} student_id
+ * @param {number} session_id
+ * @param {string} activity_name
+ * @returns {Promise<{ status: string, session: Record<string, any> }>}
+ */
+export async function renameChatSession(student_id, session_id, activity_name) {
+  return request_json('sessions', {
+    method: 'PATCH',
+    body: JSON.stringify({ student_id, session_id, activity_name }),
+  })
+}
+
+/**
+ * Delete a chat session permanently.
+ *
+ * @param {number} student_id
+ * @param {number} session_id
+ * @returns {Promise<{ status: string, deleted_id: number }>}
+ */
+export async function deleteChatSession(student_id, session_id) {
+  const params = new URLSearchParams({
+    student_id: String(student_id),
+    session_id: String(session_id),
+  })
+  return request_json(`sessions?${params.toString()}`, { method: 'DELETE' })
+}
+
+/**
  * Submit a student's Debugging Log reflection via POST logs.php.
  *
  * @param {{
@@ -177,6 +309,24 @@ export async function submitDebuggingLog(payload) {
   })
   console.info(`[${new Date().toISOString()}] [INFO] submitDebuggingLog completed:`, {
     id: result.id,
+  })
+  return result
+}
+
+/**
+ * Fetch all debugging logs belonging to a specific student.
+ *
+ * @param {number} student_id - Student ID.
+ * @returns {Promise<{ status: string, data: Array<Record<string, any>> }>} Student's debugging logs.
+ */
+export async function fetchStudentLogs(student_id) {
+  console.info(`[${new Date().toISOString()}] [INFO] fetchStudentLogs started:`, { student_id })
+  const params = new URLSearchParams({ student_id: String(student_id) })
+  const result = await request_json(`logs?${params.toString()}`, {
+    method: 'GET',
+  })
+  console.info(`[${new Date().toISOString()}] [INFO] fetchStudentLogs completed:`, {
+    count: Array.isArray(result.data) ? result.data.length : 0,
   })
   return result
 }
