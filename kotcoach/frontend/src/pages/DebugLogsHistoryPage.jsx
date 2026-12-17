@@ -92,7 +92,7 @@ export default function DebugLogsHistoryPage() {
             ★ {student.points ?? 0} แต้ม
           </span>
           <Link
-            to="/"
+            to="/workspace"
             className="rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] text-white font-semibold px-4 py-2 text-xs sm:text-sm shadow-xs transition"
           >
             ← กลับหน้า Workspace
@@ -180,6 +180,21 @@ export default function DebugLogsHistoryPage() {
                   </span>
                   <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">{item.new_learning}</p>
                 </div>
+
+                {item.image_data && (
+                  <div className="pt-1">
+                    <span className="block text-[11px] font-bold text-slate-500 mb-1.5">
+                      รูปภาพประกอบ
+                    </span>
+                    <a href={item.image_data} target="_blank" rel="noreferrer" className="inline-block">
+                      <img
+                        src={item.image_data}
+                        alt="ภาพประกอบการเรียนรู้"
+                        className="max-h-56 rounded-xl border border-slate-200 object-contain bg-[#F8FAFC] hover:opacity-95 transition"
+                      />
+                    </a>
+                  </div>
+                )}
               </article>
             ))}
           </div>

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import { neon } from '@neondatabase/serverless'
 
 export const SYSTEM_INSTRUCTION = `คุณคือ "KotCoach" ผู้ช่วยโค้ชการดีบัก (Digital Scaffolding AI Coach) สำหรับนักเรียนระดับ ปวช.2 ที่กำลังเรียนวิชาเขียนโปรแกรม Android Studio ด้วยภาษา Kotlin
@@ -37,7 +38,7 @@ export function get_sql() {
 export function handle_cors(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Passcode')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Passcode, X-Gemini-Api-Key')
 
   if (req.method === 'OPTIONS') {
     res.status(204).end()
@@ -68,4 +69,76 @@ export function send_json(res, status_code, payload) {
  */
 export function send_error(res, status_code, message) {
   send_json(res, status_code, { status: 'error', message })
+}
+
+/**
+ * Derive HMAC signing secret from SESSION_SECRET or DATABASE_URL.
+ *
+ * @returns {string}
+ */
+function get_signing_secret() {
+  const secret = process.env.SESSION_SECRET || process.env.DATABASE_URL
+  if (!secret) {
+    throw new Error('SESSION_SECRET or DATABASE_URL must be configured')
+  }
+  return secret
+}
+
+/**
+ * Create a signed HMAC-SHA256 session token for an authenticated student.
+ *
+ * @param {number} student_id
+ * @returns {string}
+ */
+export function sign_session_token(student_id) {
+  const exp = Date.now() + 7 * 24 * 60 * 60 * 1000 // 7 days
+  const payload = Buffer.from(JSON.stringify({ sid: Number(student_id), exp })).toString('base64url')
+  const sig = crypto.createHmac('sha256', get_signing_secret()).update(payload).digest('base64url')
+  return `${payload}.${sig}`
+}
+
+/**
+ * Verify Authorization Bearer token and return authenticated student_id, or null if invalid/expired.
+ *
+ * @param {import('http').IncomingMessage} req
+ * @returns {number | null}
+ */
+export function verify_session_token(req) {
+  const auth = String(req.headers?.authorization || '')
+  if (!auth.startsWith('Bearer ')) return null
+  const token = auth.slice(7).trim()
+  const parts = token.split('.')
+  if (parts.length !== 2) return null
+
+  const [payload, sig] = parts
+  const expected_sig = crypto.createHmac('sha256', get_signing_secret()).update(payload).digest('base64url')
+  const sig_buf = Buffer.from(sig)
+  const exp_buf = Buffer.from(expected_sig)
+  if (sig_buf.length !== exp_buf.length || !crypto.timingSafeEqual(sig_buf, exp_buf)) {
+    return null
+  }
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    if (!decoded?.sid || !decoded?.exp || Date.now() > Number(decoded.exp)) {
+      return null
+    }
+    return Number(decoded.sid)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Timing-safe comparison for ADMIN_PASSCODE.
+ *
+ * @param {string} provided
+ * @returns {boolean}
+ */
+export function verify_admin_passcode(provided) {
+  const expected = String(process.env.ADMIN_PASSCODE || '')
+  if (!provided || !expected) return false
+  const a = Buffer.from(String(provided))
+  const b = Buffer.from(expected)
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
 }

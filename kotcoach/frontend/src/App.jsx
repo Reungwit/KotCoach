@@ -1,8 +1,12 @@
+import { Suspense, lazy } from 'react'
+import { Analytics } from '@vercel/analytics/react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import AdminPage from './pages/AdminPage'
-import DebugLogsHistoryPage from './pages/DebugLogsHistoryPage'
-import LoginPage from './pages/LoginPage'
-import WorkspacePage from './pages/WorkspacePage'
+import HomePage from './pages/HomePage'
+
+const AdminPage = lazy(() => import('./pages/AdminPage'))
+const DebugLogsHistoryPage = lazy(() => import('./pages/DebugLogsHistoryPage'))
+const LoginPage = lazy(() => import('./pages/LoginPage'))
+const WorkspacePage = lazy(() => import('./pages/WorkspacePage'))
 
 const STUDENT_STORAGE_KEY = 'kotcoach_student'
 
@@ -33,18 +37,29 @@ function ProtectedWorkspaceRoute() {
 /**
  * Root application router for KotCoach.
  *
- * @returns {JSX.Element} Configured BrowserRouter with /login, /, and /admin routes.
+ * @returns {JSX.Element} Configured BrowserRouter with /, /home, /login, /workspace, /logs, and /admin routes.
  */
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/" element={<ProtectedWorkspaceRoute />} />
-        <Route path="/logs" element={<DebugLogsHistoryPage />} />
-        <Route path="/admin" element={<AdminPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-sm font-medium text-slate-500">
+            กำลังโหลด...
+          </div>
+        }
+      >
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/workspace" element={<ProtectedWorkspaceRoute />} />
+          <Route path="/logs" element={<DebugLogsHistoryPage />} />
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+      <Analytics />
     </BrowserRouter>
   )
 }

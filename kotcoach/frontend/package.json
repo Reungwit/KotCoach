@@ -13,7 +13,9 @@
     "@neon/config": "^1.16.0",
     "@neon/env": "^2.1.27",
     "@neondatabase/serverless": "^0.10.4",
+    "@vercel/analytics": "^2.0.1",
     "bcryptjs": "^2.4.3",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.5.0"

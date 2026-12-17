@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
+import { ImagePlus, X } from 'lucide-react'
 import { submitDebuggingLog } from '../services/api'
+
+const MAX_LOG_IMAGE_BYTES = 2 * 1024 * 1024
 
 /**
  * Flexible Learning & Debugging Log Modal.
@@ -33,6 +36,8 @@ export default function DebugLogModal({
   const [root_cause_self, set_root_cause_self] = useState('')
   const [solution_used, set_solution_used] = useState('')
   const [new_learning, set_new_learning] = useState('')
+  const [confidence_rating, set_confidence_rating] = useState(3)
+  const [image_data, set_image_data] = useState('')
   const [is_submitting, set_is_submitting] = useState(false)
   const [error_text, set_error_text] = useState('')
   const [success_text, set_success_text] = useState('')
@@ -46,6 +51,8 @@ export default function DebugLogModal({
       set_root_cause_self(has_error ? '' : latestQuestion)
       set_solution_used('')
       set_new_learning('')
+      set_confidence_rating(3)
+      set_image_data('')
       set_error_text('')
       set_success_text('')
     }
@@ -61,6 +68,54 @@ export default function DebugLogModal({
    * @param {React.FormEvent<HTMLFormElement>} event
    * @returns {Promise<void>}
    */
+  function handle_image_select(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    if (!file.type.startsWith('image/')) {
+      set_error_text('กรุณาเลือกไฟล์รูปภาพเท่านั้น (.png, .jpg, .webp)')
+      return
+    }
+    if (file.size > MAX_LOG_IMAGE_BYTES) {
+      set_error_text('รูปภาพมีขนาดใหญ่เกิน 2 MB กรุณาเลือกรูปที่เล็กลง')
+      return
+    }
+
+    const reader = new FileReader()
+    reader.onload = () => {
+      const raw_data_url = String(reader.result || '')
+      const img = new Image()
+      img.onload = () => {
+        const max_width = 1024
+        let target_w = img.width
+        let target_h = img.height
+        if (target_w > max_width) {
+          target_h = Math.round((target_h * max_width) / target_w)
+          target_w = max_width
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = target_w
+        canvas.height = target_h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          set_image_data(raw_data_url)
+          set_error_text('')
+          return
+        }
+        ctx.drawImage(img, 0, 0, target_w, target_h)
+        const compressed = canvas.toDataURL('image/jpeg', 0.75)
+        set_image_data(compressed)
+        set_error_text('')
+      }
+      img.onerror = () => {
+        set_error_text('ไม่สามารถอ่านไฟล์รูปภาพได้')
+      }
+      img.src = raw_data_url
+    }
+    reader.readAsDataURL(file)
+  }
+
   async function handle_submit(event) {
     event.preventDefault()
     set_error_text('')
@@ -75,6 +130,8 @@ export default function DebugLogModal({
       root_cause_self: root_cause_self.trim(),
       solution_used: is_error_mode ? solution_used.trim() : (solution_used.trim() || '-'),
       new_learning: new_learning.trim(),
+      confidence_rating: Number(confidence_rating),
+      image_data: image_data || undefined,
     }
 
     if (
@@ -107,12 +164,12 @@ export default function DebugLogModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="debug-log-modal-title"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-[#FFFFFF] rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-[#FFFFFF] rounded-2xl shadow-xl border border-slate-200 overflow-hidden animate-scale-in">
         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between">
           <div>
             <h2 id="debug-log-modal-title" className="text-lg font-bold text-[#1E3A8A]">
@@ -269,6 +326,68 @@ export default function DebugLogModal({
               placeholder="สรุปความรู้ใหม่ แนวคิด Kotlin หรือเทคนิคที่ได้เรียนรู้..."
               className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 focus:outline-none resize-y transition"
             />
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+              ระดับความเข้าใจหลังแก้ปัญหานี้ (1 = ยังไม่ค่อยเข้าใจ ... 5 = เข้าใจชัดเจน){' '}
+              <span className="text-red-500">*</span>
+            </span>
+            <div className="grid grid-cols-5 gap-2">
+              {[1, 2, 3, 4, 5].map((level) => {
+                const active = Number(confidence_rating) === level
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    disabled={is_submitting}
+                    onClick={() => set_confidence_rating(level)}
+                    className={`rounded-xl py-2 text-sm font-bold border transition cursor-pointer ${
+                      active
+                        ? 'bg-[#2563EB] border-[#2563EB] text-white shadow-xs'
+                        : 'bg-[#F8FAFC] border-slate-200 text-slate-700 hover:border-[#2563EB]'
+                    }`}
+                  >
+                    {level}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+              แนบรูปภาพประกอบ (ไม่บังคับ — เช่น ภาพหน้าจอผลลัพธ์หรือโค้ดที่แก้ผ่านแล้ว)
+            </span>
+            {image_data ? (
+              <div className="relative inline-block rounded-xl border border-slate-200 bg-[#F8FAFC] p-2">
+                <img
+                  src={image_data}
+                  alt="ภาพประกอบการเรียนรู้"
+                  className="max-h-44 rounded-lg object-contain"
+                />
+                <button
+                  type="button"
+                  onClick={() => set_image_data('')}
+                  className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shadow-sm cursor-pointer"
+                  aria-label="ลบรูปภาพ"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <label className="inline-flex items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] hover:bg-blue-50/50 hover:border-[#2563EB] px-4 py-2.5 text-xs font-semibold text-slate-600 hover:text-[#1E3A8A] transition cursor-pointer">
+                <ImagePlus className="w-4 h-4 text-[#2563EB]" />
+                <span>เลือกรูปภาพ (.png, .jpg, .webp ไม่เกิน 2 MB)</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handle_image_select}
+                  disabled={is_submitting}
+                  className="hidden"
+                />
+              </label>
+            )}
           </div>
 
           {error_text && (

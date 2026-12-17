@@ -1,4 +1,4 @@
-import { get_sql, handle_cors, send_error, send_json } from './_db.js'
+import { get_sql, handle_cors, send_error, send_json, verify_session_token } from './_db.js'
 
 /**
  * Vercel Serverless Function: Get or update student profile.
@@ -6,11 +6,16 @@ import { get_sql, handle_cors, send_error, send_json } from './_db.js'
 export default async function handler(req, res) {
   if (handle_cors(req, res)) return
 
+  const auth_student_id = verify_session_token(req)
+  if (!auth_student_id) {
+    return send_error(res, 401, 'Unauthorized: please login again')
+  }
+
   const sql = get_sql()
 
   try {
     if (req.method === 'GET') {
-      const student_id = Number(req.query?.student_id || 0)
+      const student_id = auth_student_id
       if (student_id <= 0) {
         return send_error(res, 400, 'student_id is required')
       }
@@ -31,7 +36,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST') {
       const body = req.body || {}
-      const student_id = Number(body.student_id || 0)
+      const student_id = auth_student_id
       const full_name = String(body.full_name || '').trim()
       const year_level = String(body.year_level || '').trim()
       const learning_focus = String(body.learning_focus || '').trim()

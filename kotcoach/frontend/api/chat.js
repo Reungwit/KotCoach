@@ -1,4 +1,4 @@
-import { SYSTEM_INSTRUCTION, get_sql, handle_cors, send_error, send_json } from './_db.js'
+import { SYSTEM_INSTRUCTION, get_sql, handle_cors, send_error, send_json, verify_session_token } from './_db.js'
 
 /**
  * Send a single SSE JSON event frame to the HTTP response stream.
@@ -9,6 +9,22 @@ import { SYSTEM_INSTRUCTION, get_sql, handle_cors, send_error, send_json } from 
  */
 function write_sse(res, data) {
   res.write(`data: ${JSON.stringify(data)}\n\n`)
+}
+
+/**
+ * Auto-classify Kotlin/Android Studio error messages into research categories.
+ *
+ * @param {string} error_text
+ * @returns {string}
+ */
+function classify_error_type(error_text) {
+  const text = String(error_text || '')
+  if (text.includes('Type mismatch')) return 'Type Mismatch'
+  if (text.includes('NullPointerException')) return 'NullPointer'
+  if (text.includes('Unresolved reference')) return 'Unresolved Reference'
+  if (text.includes('Val cannot be reassigned')) return 'Val/Var Error'
+  if (text.includes('Expecting')) return 'Syntax Error'
+  return 'Other'
 }
 
 /**
@@ -24,7 +40,8 @@ export default async function handler(req, res) {
   const wants_stream = Boolean(req.body?.stream)
 
   try {
-    const api_key = process.env.GEMINI_API_KEY || ''
+    const custom_api_key = String(req.headers['x-gemini-api-key'] || '').trim()
+    const api_key = custom_api_key || process.env.GEMINI_API_KEY || ''
     const model = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
     const fallback_model = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.8-flash'
     const temperature = Number(process.env.GEMINI_TEMPERATURE || 0.25)
@@ -33,8 +50,36 @@ export default async function handler(req, res) {
       return send_error(res, 500, 'GEMINI_API_KEY is not configured')
     }
 
+    const auth_student_id = verify_session_token(req)
+    if (!auth_student_id) {
+      return send_error(res, 401, 'Unauthorized: please login again')
+    }
+
     const body = req.body || {}
-    const student_id = Number(body.student_id || 0)
+    const student_id = auth_student_id
+    const sql = get_sql()
+
+    if (body.action === 'mark_solved') {
+      const target_session_id = Number(body.session_id || 0)
+      if (target_session_id <= 0) {
+        return send_error(res, 400, 'session_id is required for mark_solved')
+      }
+      const updated = await sql`
+        UPDATE chat_sessions
+        SET is_solved = TRUE
+        WHERE id = ${target_session_id} AND student_id = ${student_id}
+        RETURNING id, is_solved
+      `
+      if (updated.length === 0) {
+        return send_error(res, 404, 'Chat session not found for this student')
+      }
+      return send_json(res, 200, {
+        status: 'success',
+        session_id: Number(updated[0].id),
+        is_solved: Boolean(updated[0].is_solved),
+      })
+    }
+
     let session_id = body.session_id ? Number(body.session_id) : null
     const raw_message = String(body.message || '').trim()
     const attachment = body.attachment && typeof body.attachment === 'object' ? body.attachment : null
@@ -43,37 +88,43 @@ export default async function handler(req, res) {
       return send_error(res, 400, 'student_id and message (or attachment) are required')
     }
 
-    const sql = get_sql()
+    if (raw_message.length > 10000) {
+      return send_error(res, 400, 'ข้อความยาวเกิน 10,000 ตัวอักษร กรุณาย่อให้สั้นลง')
+    }
 
-    // Fetch student's personalized learning focus
-    const student_rows = await sql`
-      SELECT learning_focus FROM students WHERE id = ${student_id} LIMIT 1
-    `
+    if (attachment?.data && String(attachment.data).length > 2_900_000) {
+      return send_error(res, 400, 'ไฟล์แนบมีขนาดใหญ่เกิน 2 MB')
+    }
+
+    // 1. Fetch learning_focus and resolve/verify chat_session in parallel
+    let current_topic = String(body.activity_name || '').trim()
+    const [student_rows, session_rows] = await Promise.all([
+      sql`SELECT learning_focus FROM students WHERE id = ${student_id} LIMIT 1`,
+      session_id && session_id > 0
+        ? sql`SELECT id, activity_name FROM chat_sessions WHERE id = ${session_id} AND student_id = ${student_id} LIMIT 1`
+        : Promise.resolve(null),
+    ])
     const learning_focus = String(student_rows[0]?.learning_focus || '').trim()
 
-    // 1. Resolve or create chat_session
-    let current_topic = String(body.activity_name || '').trim()
     if (!session_id || session_id <= 0) {
       const activity_name = current_topic || raw_message.slice(0, 60) || 'สนทนาทั่วไป / ปรึกษา KotCoach'
       current_topic = activity_name
       const initial_code = String(body.initial_code || '')
       const initial_error = String(body.initial_error || '').trim()
+      const error_type = classify_error_type(initial_error || raw_message)
 
       const created = await sql`
-        INSERT INTO chat_sessions (student_id, activity_name, initial_code, initial_error)
-        VALUES (${student_id}, ${activity_name}, ${initial_code}, ${initial_error})
+        INSERT INTO chat_sessions (student_id, activity_name, initial_code, initial_error, error_type, turn_count)
+        VALUES (${student_id}, ${activity_name}, ${initial_code}, ${initial_error}, ${error_type}, 0)
         RETURNING id
       `
       session_id = Number(created[0].id)
     } else {
-      const verified = await sql`
-        SELECT id, activity_name FROM chat_sessions WHERE id = ${session_id} AND student_id = ${student_id} LIMIT 1
-      `
-      if (verified.length === 0) {
+      if (!session_rows || session_rows.length === 0) {
         return send_error(res, 404, 'Chat session not found for this student')
       }
       if (!current_topic) {
-        current_topic = String(verified[0].activity_name || '').trim()
+        current_topic = String(session_rows[0].activity_name || '').trim()
       }
     }
 
@@ -86,11 +137,18 @@ export default async function handler(req, res) {
       persisted_message = persisted_message ? `${persisted_message}\n\n${label}` : label
     }
 
-    // 2. Insert user message
-    await sql`
-      INSERT INTO chat_messages (session_id, sender, content, model_used)
-      VALUES (${session_id}, 'user', ${persisted_message}, ${null})
-    `
+    // 2. Insert user message and increment turn_count in parallel
+    await Promise.all([
+      sql`
+        INSERT INTO chat_messages (session_id, sender, content, model_used)
+        VALUES (${session_id}, 'user', ${persisted_message}, ${null})
+      `,
+      sql`
+        UPDATE chat_sessions
+        SET turn_count = COALESCE(turn_count, 0) + 1
+        WHERE id = ${session_id}
+      `,
+    ])
 
     // 3. Fetch latest 10 messages and map to Gemini contents format
     const history_rows = await sql`

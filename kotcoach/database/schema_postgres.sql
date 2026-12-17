@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS debugging_logs (
   root_cause_self TEXT NOT NULL,
   solution_used TEXT NOT NULL,
   new_learning TEXT NOT NULL,
+  image_data TEXT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

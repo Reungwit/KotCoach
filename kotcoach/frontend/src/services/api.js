@@ -15,10 +15,14 @@ async function request_json(endpoint, options = {}) {
     method: options.method || 'GET',
   })
 
+  const token = localStorage.getItem('kotcoach_token') || ''
+  const auth_headers = token ? { Authorization: `Bearer ${token}` } : {}
+
   const response = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...auth_headers,
       ...(options.headers || {}),
     },
   })
@@ -31,6 +35,9 @@ async function request_json(endpoint, options = {}) {
   }
 
   if (!response.ok || (data && data.status === 'error')) {
+    if (response.status === 401 && endpoint !== 'login' && !options.headers?.['X-Admin-Passcode']) {
+      localStorage.removeItem('kotcoach_token')
+    }
     const message = (data && data.message) || `เกิดข้อผิดพลาดจากเซิร์ฟเวอร์ (HTTP ${response.status})`
     console.error(`[${new Date().toISOString()}] [ERROR] request_json failed:`, {
       endpoint,
@@ -162,9 +169,21 @@ export async function sendChatMessage(payload) {
  */
 export async function sendChatMessageStream(payload, { onSession, onChunk } = {}) {
   const url = `${API_BASE_URL}/chat`
+  const personal_key = payload?.student_id
+    ? (localStorage.getItem(`kotcoach_gemini_key_${payload.student_id}`) || '').trim()
+    : ''
+  const token = localStorage.getItem('kotcoach_token') || ''
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  if (personal_key) {
+    headers['X-Gemini-Api-Key'] = personal_key
+  }
+
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ ...payload, stream: true }),
   })
 
@@ -253,6 +272,19 @@ export async function fetchSessionMessages(student_id, session_id) {
     session_id: String(session_id),
   })
   return request_json(`sessions?${params.toString()}`, { method: 'GET' })
+}
+
+/**
+ * Mark an active chat session as solved.
+ *
+ * @param {number} session_id
+ * @returns {Promise<{ status: string, session_id: number, is_solved: boolean }>}
+ */
+export async function markSessionSolved(session_id) {
+  return request_json('chat', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'mark_solved', session_id }),
+  })
 }
 
 /**
@@ -361,7 +393,117 @@ export async function fetchAdminRecords(type, passcode) {
  * @param {string} passcode - Admin passcode for authorization.
  * @returns {string} Fully qualified CSV export URL.
  */
-export function getExportCsvUrl(type, passcode) {
+export function getExportCsvUrl(type, passcode, filters = {}) {
   const params = new URLSearchParams({ type, passcode })
+  Object.entries(filters).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      params.set(k, String(v).trim())
+    }
+  })
   return `${API_BASE_URL}/export_csv?${params.toString()}`
+}
+
+/**
+ * Fetch admin research analytics (error distribution, weekly trends, struggling sessions).
+ *
+ * @param {string} passcode
+ * @param {Record<string, string>} [filters={}]
+ * @returns {Promise<Record<string, any>>}
+ */
+export async function fetchAdminAnalytics(passcode, filters = {}) {
+  const params = new URLSearchParams()
+  Object.entries(filters).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      params.set(k, String(v).trim())
+    }
+  })
+  const qs = params.toString()
+  return request_json(`admin_analytics${qs ? `?${qs}` : ''}`, {
+    method: 'GET',
+    headers: { 'X-Admin-Passcode': passcode },
+  })
+}
+
+/**
+ * Fetch full chronological chat transcript for a specific session (Admin).
+ *
+ * @param {string} passcode
+ * @param {number} session_id
+ * @returns {Promise<{ status: string, session: Record<string, any>, messages: Array<Record<string, any>> }>}
+ */
+export async function fetchAdminTranscript(passcode, session_id) {
+  const params = new URLSearchParams({ session_id: String(session_id) })
+  return request_json(`admin_transcript?${params.toString()}`, {
+    method: 'GET',
+    headers: { 'X-Admin-Passcode': passcode },
+  })
+}
+
+/**
+ * Fetch global active_topic setting (Public).
+ *
+ * @returns {Promise<{ status: string, active_topic: string }>}
+ */
+export async function fetchActiveTopic() {
+  return request_json('settings', { method: 'GET' })
+}
+
+/**
+ * Update global active_topic setting (Admin).
+ *
+ * @param {string} passcode
+ * @param {string} active_topic
+ * @returns {Promise<{ status: string, active_topic: string }>}
+ */
+export async function updateActiveTopic(passcode, active_topic) {
+  return request_json('settings', {
+    method: 'POST',
+    headers: { 'X-Admin-Passcode': passcode },
+    body: JSON.stringify({ active_topic }),
+  })
+}
+
+/**
+ * Delete a test session or debugging log (Admin).
+ *
+ * @param {string} passcode
+ * @param {{ session_id?: number, log_id?: number }} target
+ * @returns {Promise<Record<string, any>>}
+ */
+export async function deleteAdminRecord(passcode, target) {
+  const params = new URLSearchParams()
+  if (target.session_id) params.set('session_id', String(target.session_id))
+  if (target.log_id) params.set('log_id', String(target.log_id))
+  return request_json(`admin_analytics?${params.toString()}`, {
+    method: 'DELETE',
+    headers: { 'X-Admin-Passcode': passcode },
+  })
+}
+
+/**
+ * Fetch all registered students with usage stats (Admin).
+ *
+ * @param {string} passcode
+ * @returns {Promise<{ status: string, students: Array<Record<string, any>> }>}
+ */
+export async function fetchAdminStudents(passcode) {
+  return request_json('admin_students', {
+    method: 'GET',
+    headers: { 'X-Admin-Passcode': passcode },
+  })
+}
+
+/**
+ * Reset a student's password or update their points (Admin).
+ *
+ * @param {string} passcode
+ * @param {{ student_id: number, new_password?: string, points?: number }} payload
+ * @returns {Promise<Record<string, any>>}
+ */
+export async function updateAdminStudent(passcode, payload) {
+  return request_json('admin_students', {
+    method: 'PATCH',
+    headers: { 'X-Admin-Passcode': passcode },
+    body: JSON.stringify(payload),
+  })
 }

@@ -1,20 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { PlayCircle } from 'lucide-react'
+import DemoGuideModal from '../components/DemoGuideModal'
 import { loginStudent, registerStudent } from '../services/api'
 
 const STUDENT_STORAGE_KEY = 'kotcoach_student'
+const TOKEN_STORAGE_KEY = 'kotcoach_token'
+const REMEMBER_LOGIN_KEY = 'kotcoach_remember_login'
 
 const YEAR_LEVEL_OPTIONS = ['ปวช.1', 'ปวช.2', 'ปวช.3', 'ปวส.1', 'ปวส.2']
 
-const LEARNING_FOCUS_PRESETS = [
-  'อธิบายทีละขั้นตอนแบบละเอียดสำหรับผู้เริ่มต้น',
-  'เน้นเรื่อง Null Safety และพื้นฐาน Kotlin',
-  'เน้นเรื่อง UI / XML Layout และการเชื่อม View ใน Android Studio',
-  'เน้นเรื่อง Loop, Array และ Logic การคำนวณ',
-]
-
 /**
- * Student Authentication Page (Email+Password Login & Personalized Registration).
+ * Student Authentication Page (Email+Password Login & Registration).
  *
  * @returns {JSX.Element} Centered authentication card UI.
  */
@@ -26,6 +23,19 @@ export default function LoginPage() {
   // Login form state
   const [login_email, set_login_email] = useState('')
   const [login_password, set_login_password] = useState('')
+  const [remember_me, set_remember_me] = useState(false)
+
+  useEffect(() => {
+    const saved = localStorage.getItem(REMEMBER_LOGIN_KEY)
+    if (!saved) return
+    try {
+      const parsed = JSON.parse(saved)
+      if (parsed?.email) set_login_email(parsed.email)
+      set_remember_me(true)
+    } catch {
+      localStorage.removeItem(REMEMBER_LOGIN_KEY)
+    }
+  }, [])
 
   // Register form state
   const [student_code, set_student_code] = useState('')
@@ -34,23 +44,10 @@ export default function LoginPage() {
   const [year_level, set_year_level] = useState('ปวช.2')
   const [reg_password, set_reg_password] = useState('')
   const [confirm_password, set_confirm_password] = useState('')
-  const [selected_presets, set_selected_presets] = useState([])
-  const [custom_focus, set_custom_focus] = useState('')
 
   const [error_message, set_error_message] = useState('')
   const [is_submitting, set_is_submitting] = useState(false)
-
-  /**
-   * Toggle a personalized learning preset chip.
-   *
-   * @param {string} preset - Preset label to toggle.
-   * @returns {void}
-   */
-  function toggle_preset(preset) {
-    set_selected_presets((prev) =>
-      prev.includes(preset) ? prev.filter((item) => item !== preset) : [...prev, preset]
-    )
-  }
+  const [is_demo_open, set_is_demo_open] = useState(false)
 
   /**
    * Handle login form submission with email and password.
@@ -77,8 +74,16 @@ export default function LoginPage() {
       })
 
       localStorage.setItem(STUDENT_STORAGE_KEY, JSON.stringify(response.student))
+      if (response.token) {
+        localStorage.setItem(TOKEN_STORAGE_KEY, response.token)
+      }
+      if (remember_me) {
+        localStorage.setItem(REMEMBER_LOGIN_KEY, JSON.stringify({ email: trimmed_email }))
+      } else {
+        localStorage.removeItem(REMEMBER_LOGIN_KEY)
+      }
       console.info(`[${new Date().toISOString()}] [INFO] LoginPage handle_login completed`)
-      navigate('/')
+      navigate('/workspace')
     } catch (err) {
       console.error(`[${new Date().toISOString()}] [ERROR] LoginPage handle_login failed:`, err)
       set_error_message(err.message || 'ไม่สามารถเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้ง')
@@ -117,12 +122,6 @@ export default function LoginPage() {
       return
     }
 
-    const focus_parts = [...selected_presets]
-    if (custom_focus.trim()) {
-      focus_parts.push(custom_focus.trim())
-    }
-    const learning_focus = focus_parts.join(' | ')
-
     set_is_submitting(true)
     try {
       const response = await registerStudent({
@@ -131,12 +130,14 @@ export default function LoginPage() {
         email: trimmed_email,
         password: reg_password,
         year_level,
-        learning_focus,
       })
 
       localStorage.setItem(STUDENT_STORAGE_KEY, JSON.stringify(response.student))
+      if (response.token) {
+        localStorage.setItem(TOKEN_STORAGE_KEY, response.token)
+      }
       console.info(`[${new Date().toISOString()}] [INFO] LoginPage handle_register completed`)
-      navigate('/')
+      navigate('/workspace')
     } catch (err) {
       console.error(`[${new Date().toISOString()}] [ERROR] LoginPage handle_register failed:`, err)
       set_error_message(err.message || 'สมัครสมาชิกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง')
@@ -147,7 +148,7 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center px-4 py-10">
-      <div className="w-full max-w-lg bg-[#FFFFFF] rounded-2xl shadow-lg shadow-slate-200/70 border border-slate-200/80 p-8">
+      <div className="w-full max-w-lg bg-[#FFFFFF] rounded-2xl shadow-lg shadow-slate-200/70 border border-slate-200/80 p-8 animate-scale-in">
         <div className="text-center mb-6">
           <h1 className="text-4xl font-extrabold tracking-tight select-none">
             <span className="text-[#1E3A8A]">Kot</span>
@@ -231,6 +232,17 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
+
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={remember_me}
+                onChange={(e) => set_remember_me(e.target.checked)}
+                disabled={is_submitting}
+                className="w-4 h-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+              />
+              <span>จำอีเมลไว้ในเครื่องนี้</span>
+            </label>
 
             {error_message && (
               <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
@@ -379,6 +391,17 @@ export default function LoginPage() {
               />
             </div>
 
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={remember_me}
+                onChange={(e) => set_remember_me(e.target.checked)}
+                disabled={is_submitting}
+                className="w-4 h-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+              />
+              <span>จำอีเมลไว้ในเครื่องนี้</span>
+            </label>
+
             {error_message && (
               <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
                 {error_message}
@@ -396,7 +419,16 @@ export default function LoginPage() {
         )}
       </div>
 
-      <footer className="mt-6 text-center">
+      <footer className="mt-6 flex items-center justify-center gap-4 text-center">
+        <button
+          type="button"
+          onClick={() => set_is_demo_open(true)}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
+        >
+          <PlayCircle className="w-3.5 h-3.5" />
+          <span>สาธิตการใช้งานระบบ</span>
+        </button>
+        <span className="text-slate-300">|</span>
         <Link
           to="/admin"
           className="text-xs text-slate-400 hover:text-[#2563EB] transition underline-offset-4 hover:underline"
@@ -404,6 +436,8 @@ export default function LoginPage() {
           สำหรับผู้สอน / ผู้ดูแลระบบ
         </Link>
       </footer>
+
+      <DemoGuideModal isOpen={is_demo_open} onClose={() => set_is_demo_open(false)} />
     </div>
   )
 }

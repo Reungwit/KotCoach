@@ -1,17 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import {
+  CheckCircle2,
+  HelpCircle,
+  KeyRound,
+  Menu,
+  Paperclip,
+  Pencil,
+  PlayCircle,
+  RotateCcw,
+  Settings,
+  Star,
+  Trash2,
+  Zap,
+} from 'lucide-react'
+import ChatbotSettingsModal from '../components/ChatbotSettingsModal'
 import DebugLogModal from '../components/DebugLogModal'
+import DemoGuideModal from '../components/DemoGuideModal'
 import ProfileModal from '../components/ProfileModal'
 import {
   deleteChatSession,
+  fetchActiveTopic,
   fetchSessionMessages,
   fetchStudentSessions,
+  markSessionSolved,
   renameChatSession,
   sendChatMessageStream,
 } from '../services/api'
 
 const STUDENT_STORAGE_KEY = 'kotcoach_student'
-const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024 // 4MB
+const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024 // 2 MB
 
 const QUICK_REPLIES = [
   'ยังไม่เข้าใจ สอนอีกครั้งแบบง่ายๆ หน่อย',
@@ -227,17 +245,17 @@ function SessionsSidebar({
                     type="button"
                     onClick={() => on_rename_session(s)}
                     title="เปลี่ยนชื่อแชต"
-                    className="rounded-md p-1 text-xs hover:bg-blue-100 text-slate-500 hover:text-[#1E3A8A] cursor-pointer"
+                    className="rounded-md p-1 hover:bg-blue-100 text-slate-500 hover:text-[#1E3A8A] transition-colors cursor-pointer"
                   >
-                    ✏️
+                    <Pencil className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => on_delete_session(s)}
                     title="ลบแชต"
-                    className="rounded-md p-1 text-xs hover:bg-red-100 text-slate-500 hover:text-red-600 cursor-pointer"
+                    className="rounded-md p-1 hover:bg-red-100 text-slate-500 hover:text-red-600 transition-colors cursor-pointer"
                   >
-                    🗑️
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
@@ -261,8 +279,10 @@ function CodeErrorPanel({
   on_error_change,
   on_analyze,
   is_loading,
+  is_marking_solved,
   has_session,
 }) {
+  const [show_error_tip, set_show_error_tip] = useState(false)
   return (
     <section className="flex flex-col bg-[#FFFFFF] rounded-2xl border border-slate-200 shadow-sm overflow-hidden h-full">
       <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70">
@@ -304,10 +324,33 @@ function CodeErrorPanel({
           />
         </div>
 
-        <div className="flex flex-col">
-          <label htmlFor="error_log" className="block text-xs font-semibold text-slate-700 mb-1.5">
-            ข้อความ Error จาก Android Studio / Logcat
-          </label>
+        <div className="flex flex-col relative">
+          <div className="flex items-center justify-between mb-1.5">
+            <label htmlFor="error_log" className="block text-xs font-semibold text-slate-700">
+              ข้อความ Error จาก Android Studio / Logcat
+            </label>
+            <button
+              type="button"
+              onClick={() => set_show_error_tip((prev) => !prev)}
+              title="วิธีคัดลอก Error จาก Android Studio"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:text-[#1E3A8A] cursor-pointer"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>วิธีคัดลอก Error</span>
+            </button>
+          </div>
+          {show_error_tip && (
+            <div className="mb-2 rounded-xl bg-blue-50 border border-blue-200 p-3 text-xs text-[#1E3A8A] space-y-1 animate-fade-in">
+              <div className="font-bold">วิธีคัดลอกเฉพาะข้อความ Error ที่ถูกต้อง:</div>
+              <p className="text-slate-700 leading-relaxed">
+                ในหน้าต่าง <strong>Build Output</strong> หรือ <strong>Logcat</strong> ของ Android Studio
+                ให้เลือกคัดลอกเฉพาะ <strong>บรรทัดสีแดง</strong> ที่มีคำว่า{' '}
+                <code className="bg-white px-1 rounded">e:</code>,{' '}
+                <code className="bg-white px-1 rounded">Exception</code> หรือ{' '}
+                <code className="bg-white px-1 rounded">Unresolved reference</code> (ไม่ต้องก๊อปทั้งหน้าต่าง)
+              </p>
+            </div>
+          )}
           <textarea
             id="error_log"
             rows={5}
@@ -350,7 +393,12 @@ function ChatWindow({
   on_file_select,
   on_clear_attachment,
   is_loading,
+  is_marking_solved,
   has_session,
+  error_type,
+  turn_count,
+  is_solved,
+  on_mark_solved,
   chat_error,
 }) {
   const bottom_ref = useRef(null)
@@ -362,7 +410,7 @@ function ChatWindow({
 
   return (
     <section className="flex flex-col bg-[#FFFFFF] rounded-2xl border border-slate-200 shadow-sm overflow-hidden h-full">
-      <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+      <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-bold text-[#1E3A8A]">ห้องสนทนากับ KotCoach</h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -370,9 +418,35 @@ function ChatWindow({
           </p>
         </div>
         {has_session && (
-          <span className="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-xs font-medium text-[#2563EB]">
-            กำลังสนทนา
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {error_type && (
+              <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                {error_type}
+              </span>
+            )}
+            <span className="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#2563EB]">
+              รอบการสนทนา: {turn_count}
+            </span>
+            <button
+              type="button"
+              disabled={is_loading || is_marking_solved}
+              onClick={on_mark_solved}
+              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-50 ${
+                is_solved
+                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>
+                {is_marking_solved
+                  ? 'กำลังบันทึกสถานะ...'
+                  : is_solved
+                    ? 'แก้ผ่านแล้ว (บันทึกผล)'
+                    : 'แก้โค้ดผ่านแล้ว! (บันทึกผล)'}
+              </span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -391,7 +465,7 @@ function ChatWindow({
           messages.map((msg) => (
             <div
               key={msg.id}
-              className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+              className={`flex animate-fade-in-up ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
                 className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-xs ${
@@ -452,9 +526,10 @@ function ChatWindow({
                               'ยังไม่เข้าใจคำอธิบายเมื่อสักครู่ ช่วยสอนและอธิบายอีกครั้งด้วยภาษาที่ง่ายขึ้นพร้อมยกตัวอย่างเปรียบเทียบทีละขั้นหน่อยครับ'
                             )
                           }
-                          className="rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] text-xs font-semibold px-2.5 py-1 transition cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] text-xs font-semibold px-2.5 py-1 transition-colors cursor-pointer disabled:opacity-50"
                         >
-                          🔄 ยังไม่เข้าใจ สอนอีกครั้ง
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>ยังไม่เข้าใจ สอนอีกครั้ง</span>
                         </button>
                       </div>
                     )}
@@ -493,9 +568,10 @@ function ChatWindow({
             type="button"
             disabled={is_loading}
             onClick={() => on_quick_reply(qr)}
-            className="rounded-full border border-blue-200 bg-white hover:bg-blue-50 text-[#1E3A8A] text-xs font-medium px-3 py-1 transition cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-white hover:bg-blue-50 text-[#1E3A8A] text-xs font-medium px-3 py-1 transition-colors cursor-pointer disabled:opacity-50"
           >
-            ⚡ {qr}
+            <Zap className="w-3 h-3 text-[#2563EB]" />
+            <span>{qr}</span>
           </button>
         ))}
       </div>
@@ -542,9 +618,9 @@ function ChatWindow({
           disabled={is_loading}
           onClick={() => file_input_ref.current?.click()}
           title="แนบรูปหน้าจอหรือไฟล์โค้ด (.png, .jpg, .kt, .xml, .txt)"
-          className="rounded-xl border border-slate-300 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 px-3 py-2.5 text-sm transition cursor-pointer disabled:opacity-50 shrink-0"
+          className="rounded-xl border border-slate-300 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-700 p-2.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
         >
-          📎
+          <Paperclip className="w-4 h-4" />
         </button>
 
         <textarea
@@ -586,6 +662,9 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
   const [show_sidebar, set_show_sidebar] = useState(true)
 
   const [session_id, set_session_id] = useState(null)
+  const [session_error_type, set_session_error_type] = useState('Other')
+  const [session_turn_count, set_session_turn_count] = useState(0)
+  const [session_is_solved, set_session_is_solved] = useState(false)
   const [activity_name, set_activity_name] = useState('')
   const [kotlin_code, set_kotlin_code] = useState('')
   const [error_log, set_error_log] = useState('')
@@ -594,9 +673,13 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
   const [attachment, set_attachment] = useState(null)
 
   const [is_loading, set_is_loading] = useState(false)
+  const [is_marking_solved, set_is_marking_solved] = useState(false)
   const [chat_error, set_chat_error] = useState('')
   const [is_log_modal_open, set_is_log_modal_open] = useState(false)
   const [is_profile_modal_open, set_is_profile_modal_open] = useState(false)
+  const [is_demo_open, set_is_demo_open] = useState(false)
+  const [is_chatbot_settings_open, set_is_chatbot_settings_open] = useState(false)
+  const [is_first_time_setup, set_is_first_time_setup] = useState(false)
 
   // Resizable split-panel state (percentage width for CodeErrorPanel)
   const [left_panel_pct, set_left_panel_pct] = useState(40)
@@ -656,18 +739,37 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
       set_student(parsed)
       refresh_sessions(Number(parsed.id))
 
+      if (!localStorage.getItem(`kotcoach_setup_done_${parsed.id}`)) {
+        set_is_first_time_setup(true)
+        set_is_chatbot_settings_open(true)
+      }
+
       const saved_ws = localStorage.getItem(`kotcoach_workspace_${parsed.id}`)
+      let has_saved_activity = false
       if (saved_ws) {
         try {
           const ws = JSON.parse(saved_ws)
           if (ws.session_id) set_session_id(ws.session_id)
-          if (ws.activity_name) set_activity_name(ws.activity_name)
+          if (ws.activity_name) {
+            set_activity_name(ws.activity_name)
+            has_saved_activity = true
+          }
           if (ws.kotlin_code) set_kotlin_code(ws.kotlin_code)
           if (ws.error_log) set_error_log(ws.error_log)
           if (Array.isArray(ws.messages)) set_messages(ws.messages)
         } catch {
           localStorage.removeItem(`kotcoach_workspace_${parsed.id}`)
         }
+      }
+
+      if (!has_saved_activity) {
+        fetchActiveTopic()
+          .then((res) => {
+            if (res?.active_topic) {
+              set_activity_name((prev) => prev || res.active_topic)
+            }
+          })
+          .catch(() => {})
       }
     } catch {
       localStorage.removeItem(STUDENT_STORAGE_KEY)
@@ -707,6 +809,9 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
     try {
       const res = await fetchSessionMessages(Number(student.id), Number(session_item.id))
       set_session_id(Number(res.session.id))
+      set_session_error_type(res.session.error_type || 'Other')
+      set_session_turn_count(Number(res.session.turn_count || 0))
+      set_session_is_solved(Boolean(res.session.is_solved))
       set_activity_name(res.session.activity_name || '')
       set_kotlin_code(res.session.initial_code || '')
       set_error_log(res.session.initial_error || '')
@@ -731,7 +836,7 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
     if (!file) return
 
     if (file.size > MAX_ATTACHMENT_BYTES) {
-      set_chat_error('ไฟล์มีขนาดใหญ่เกิน 4MB กรุณาเลือกไฟล์ที่เล็กลง')
+      set_chat_error('ไฟล์มีขนาดใหญ่เกิน 2 MB กรุณาเลือกไฟล์ที่เล็กลง')
       return
     }
 
@@ -848,6 +953,7 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
     }
 
     const msg_id = `user-${Date.now()}`
+    set_session_turn_count((prev) => prev + 1)
     set_messages((prev) => [
       ...prev,
       { id: msg_id, sender: 'user', content: formatted_message, status: 'sent', payload },
@@ -884,6 +990,7 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
       : trimmed
 
     const msg_id = `user-${Date.now()}`
+    set_session_turn_count((prev) => prev + 1)
     set_messages((prev) => [
       ...prev,
       {
@@ -931,6 +1038,9 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
 
   function handle_new_problem() {
     set_session_id(null)
+    set_session_error_type('Other')
+    set_session_turn_count(0)
+    set_session_is_solved(false)
     set_activity_name('')
     set_kotlin_code('')
     set_error_log('')
@@ -938,6 +1048,20 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
     set_follow_up_text('')
     set_attachment(null)
     set_chat_error('')
+  }
+
+  async function handle_mark_solved() {
+    if (!session_id || is_marking_solved) return
+    set_is_marking_solved(true)
+    try {
+      await markSessionSolved(Number(session_id))
+      set_session_is_solved(true)
+    } catch {
+      // still open modal even if network hiccup
+    } finally {
+      set_is_marking_solved(false)
+    }
+    handle_open_log()
   }
 
   function handle_open_log() {
@@ -985,6 +1109,7 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
 
   function handle_logout() {
     localStorage.removeItem(STUDENT_STORAGE_KEY)
+    localStorage.removeItem('kotcoach_token')
     navigate('/login', { replace: true })
   }
 
@@ -998,6 +1123,21 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
     handle_profile_updated({ ...student, points: total_points })
   }
 
+  function handle_load_sample_error() {
+    handle_new_problem()
+    set_activity_name('การใช้งาน Null Safety ใน Kotlin')
+    set_kotlin_code(
+      'fun main() {\n    val studentName: String? = null\n    println(studentName.length)\n}'
+    )
+    set_error_log(
+      "Kotlin: Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type String?"
+    )
+  }
+
+  const has_personal_key = Boolean(
+    student?.id && localStorage.getItem(`kotcoach_gemini_key_${student.id}`)
+  )
+
   if (!student) return null
 
   return (
@@ -1008,9 +1148,9 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
             type="button"
             onClick={() => set_show_sidebar((prev) => !prev)}
             title="แสดง/ซ่อนแถบประวัติแชต"
-            className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+            className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 p-2 text-slate-700 transition-colors cursor-pointer"
           >
-            ☰
+            <Menu className="w-4 h-4" />
           </button>
           <span className="text-2xl font-extrabold tracking-tight select-none">
             <span className="text-[#1E3A8A]">Kot</span>
@@ -1021,25 +1161,46 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
             <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600">
               {student.student_code}
             </span>
-            <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-700">
-              ★ {student.points ?? 0} แต้ม
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-700">
+              <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+              <span>{student.points ?? 0} แต้ม</span>
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              set_is_first_time_setup(false)
+              set_is_chatbot_settings_open(true)
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
+          >
+            <Settings className="w-4 h-4 text-[#2563EB]" />
+            <span>ตั้งค่า Chatbot</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => set_is_demo_open(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
+          >
+            <PlayCircle className="w-4 h-4 text-[#2563EB]" />
+            <span>สาธิต</span>
+          </button>
           <Link
             to="/logs"
-            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition"
+            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition-colors"
           >
             ประวัติการเรียนรู้
           </Link>
           <button
             type="button"
             onClick={() => set_is_profile_modal_open(true)}
-            className="rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] font-semibold px-3 py-2 text-xs sm:text-sm transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] font-semibold px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
           >
-            โปรไฟล์
+            {has_personal_key && <KeyRound className="w-3.5 h-3.5 text-emerald-600" />}
+            <span>โปรไฟล์</span>
           </button>
           <button
             type="button"
@@ -1088,6 +1249,7 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
               on_error_change={set_error_log}
               on_analyze={handle_analyze}
               is_loading={is_loading}
+              is_marking_solved={is_marking_solved}
               has_session={session_id !== null}
             />
           </div>
@@ -1113,7 +1275,12 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
               on_file_select={handle_file_select}
               on_clear_attachment={() => set_attachment(null)}
               is_loading={is_loading}
+              is_marking_solved={is_marking_solved}
               has_session={session_id !== null}
+              error_type={session_error_type}
+              turn_count={session_turn_count}
+              is_solved={session_is_solved}
+              on_mark_solved={handle_mark_solved}
               chat_error={chat_error}
             />
           </div>
@@ -1136,6 +1303,20 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
         onClose={() => set_is_profile_modal_open(false)}
         student={student}
         onProfileUpdated={handle_profile_updated}
+      />
+
+      <DemoGuideModal
+        isOpen={is_demo_open}
+        onClose={() => set_is_demo_open(false)}
+        onLoadSampleError={handle_load_sample_error}
+      />
+
+      <ChatbotSettingsModal
+        isOpen={is_chatbot_settings_open}
+        isFirstTime={is_first_time_setup}
+        onClose={() => set_is_chatbot_settings_open(false)}
+        student={student}
+        onUpdated={handle_profile_updated}
       />
     </div>
   )

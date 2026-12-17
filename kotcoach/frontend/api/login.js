@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs'
-import { get_sql, handle_cors, send_error, send_json } from './_db.js'
+import { get_sql, handle_cors, send_error, send_json, sign_session_token } from './_db.js'
 
 /**
  * Vercel Serverless Function: Authenticate student with email and password.
@@ -45,8 +45,10 @@ export default async function handler(req, res) {
       RETURNING id, student_code, full_name, email, year_level, points, learning_focus, created_at, last_login_at
     `
 
+    const token = sign_session_token(updated[0].id)
     return send_json(res, 200, {
       status: 'success',
+      token,
       student: updated[0],
     })
   } catch (err) {

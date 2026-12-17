@@ -1,4 +1,4 @@
-import { get_sql, handle_cors, send_error, send_json } from './_db.js'
+import { get_sql, handle_cors, send_error, send_json, verify_session_token } from './_db.js'
 
 /**
  * Vercel Serverless Function: List, load, rename (PATCH), and delete (DELETE) chat sessions.
@@ -6,11 +6,16 @@ import { get_sql, handle_cors, send_error, send_json } from './_db.js'
 export default async function handler(req, res) {
   if (handle_cors(req, res)) return
 
+  const auth_student_id = verify_session_token(req)
+  if (!auth_student_id) {
+    return send_error(res, 401, 'Unauthorized: please login again')
+  }
+
   const sql = get_sql()
 
   try {
     if (req.method === 'GET') {
-      const student_id = Number(req.query?.student_id || 0)
+      const student_id = auth_student_id
       const session_id = Number(req.query?.session_id || 0)
 
       if (student_id <= 0) {
@@ -59,7 +64,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'PATCH') {
       const body = req.body || {}
-      const student_id = Number(body.student_id || 0)
+      const student_id = auth_student_id
       const session_id = Number(body.session_id || 0)
       const activity_name = String(body.activity_name || '').trim()
 
@@ -85,7 +90,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
-      const student_id = Number(req.query?.student_id || req.body?.student_id || 0)
+      const student_id = auth_student_id
       const session_id = Number(req.query?.session_id || req.body?.session_id || 0)
 
       if (student_id <= 0 || session_id <= 0) {
