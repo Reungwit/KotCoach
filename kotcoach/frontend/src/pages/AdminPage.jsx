@@ -546,7 +546,7 @@ export default function AdminPage() {
         </section>
 
         {/* Top Summary Stats */}
-        <section className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-[#FFFFFF] rounded-2xl border border-slate-200 p-5 shadow-xs">
             <p className="text-xs font-semibold text-slate-500 uppercase">นักศึกษาที่มีการใช้งาน</p>
             <p className="mt-2 text-3xl font-extrabold text-[#1E3A8A]">{total_students}</p>
@@ -692,7 +692,7 @@ export default function AdminPage() {
 
           <div className="flex flex-col lg:flex-row">
             {(active_tab === 'logs' || active_tab === 'chats') && (
-              <aside className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-[#F8FAFC]/70 p-3 flex flex-col gap-2.5 max-h-[540px]">
+              <aside className="w-full lg:w-64 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-[#F8FAFC]/70 p-3 flex flex-col gap-2.5 max-h-60 lg:max-h-[540px]">
                 <div className="text-xs font-bold text-[#1E3A8A] px-1">
                   เลือกดูรายบุคคล ({students_data.length} คน)
                 </div>

@@ -1141,8 +1141,8 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
   if (!student) return null
 
   return (
-    <div className="h-screen flex flex-col bg-[#F8FAFC] overflow-hidden">
-      <header className="bg-[#FFFFFF] border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0">
+    <div className="min-h-screen lg:h-screen flex flex-col bg-[#F8FAFC] lg:overflow-hidden">
+      <header className="bg-[#FFFFFF] border-b border-slate-200 px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -1168,36 +1168,39 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
           <button
             type="button"
             onClick={() => {
               set_is_first_time_setup(false)
               set_is_chatbot_settings_open(true)
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
+            title="ตั้งค่า Chatbot"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-2.5 sm:px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
           >
             <Settings className="w-4 h-4 text-[#2563EB]" />
-            <span>ตั้งค่า Chatbot</span>
+            <span className="hidden sm:inline">ตั้งค่า Chatbot</span>
           </button>
           <button
             type="button"
             onClick={() => set_is_demo_open(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
+            title="สาธิตการใช้งาน"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-2.5 sm:px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
           >
             <PlayCircle className="w-4 h-4 text-[#2563EB]" />
-            <span>สาธิต</span>
+            <span className="hidden sm:inline">สาธิต</span>
           </button>
           <Link
             to="/logs"
-            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-3 py-2 text-xs sm:text-sm transition-colors"
+            className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold px-2.5 sm:px-3 py-2 text-xs sm:text-sm transition-colors"
           >
-            ประวัติการเรียนรู้
+            <span className="hidden md:inline">ประวัติการเรียนรู้</span>
+            <span className="md:hidden">ประวัติ</span>
           </Link>
           <button
             type="button"
             onClick={() => set_is_profile_modal_open(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] font-semibold px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[#1E3A8A] font-semibold px-2.5 sm:px-3 py-2 text-xs sm:text-sm transition-colors cursor-pointer"
           >
             {has_personal_key && <KeyRound className="w-3.5 h-3.5 text-emerald-600" />}
             <span>โปรไฟล์</span>
@@ -1205,40 +1208,56 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
           <button
             type="button"
             onClick={handle_open_log}
-            className="rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] text-white font-semibold px-3.5 py-2 text-xs sm:text-sm shadow-sm transition cursor-pointer"
+            className="rounded-xl bg-[#2563EB] hover:bg-[#1E3A8A] text-white font-semibold px-3 sm:px-3.5 py-2 text-xs sm:text-sm shadow-sm transition cursor-pointer"
           >
-            บันทึกการเรียนรู้
+            <span className="hidden sm:inline">บันทึกการเรียนรู้</span>
+            <span className="sm:hidden">บันทึก</span>
           </button>
           <button
             type="button"
             onClick={handle_logout}
-            className="rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100/70 text-red-700 font-medium px-3 py-2 text-xs sm:text-sm transition cursor-pointer"
+            className="rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100/70 text-red-700 font-medium px-2.5 sm:px-3 py-2 text-xs sm:text-sm transition cursor-pointer"
           >
-            ออกจากระบบ
+            <span className="hidden sm:inline">ออกจากระบบ</span>
+            <span className="sm:hidden">ออก</span>
           </button>
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex relative lg:overflow-hidden">
         {show_sidebar && (
-          <SessionsSidebar
-            sessions={sessions}
-            active_session_id={session_id}
-            on_select_session={handle_select_session}
-            on_rename_session={handle_rename_session}
-            on_delete_session={handle_delete_session}
-            on_new_chat={handle_new_problem}
-            is_loading_sessions={is_loading_sessions}
-          />
+          <>
+            <div
+              onClick={() => set_show_sidebar(false)}
+              className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
+            />
+            <div className="fixed inset-y-0 left-0 z-40 lg:static lg:z-auto h-full shadow-xl lg:shadow-none">
+              <SessionsSidebar
+                sessions={sessions}
+                active_session_id={session_id}
+                on_select_session={(s) => {
+                  handle_select_session(s)
+                  if (window.innerWidth < 1024) set_show_sidebar(false)
+                }}
+                on_rename_session={handle_rename_session}
+                on_delete_session={handle_delete_session}
+                on_new_chat={() => {
+                  handle_new_problem()
+                  if (window.innerWidth < 1024) set_show_sidebar(false)
+                }}
+                is_loading_sessions={is_loading_sessions}
+              />
+            </div>
+          </>
         )}
 
         <main
           ref={split_container_ref}
-          className="flex-1 min-w-0 min-h-0 p-4 flex flex-col lg:flex-row gap-3 lg:gap-0 overflow-hidden"
+          className="flex-1 min-w-0 min-h-0 p-3 sm:p-4 flex flex-col lg:flex-row gap-4 lg:gap-0 lg:overflow-hidden"
         >
           <div
-            style={{ flexBasis: `${left_panel_pct}%` }}
-            className="min-h-0 lg:shrink-0 lg:grow-0 lg:pr-1.5"
+            style={{ '--left-pct': `${left_panel_pct}%` }}
+            className="min-h-0 lg:basis-[var(--left-pct)] lg:shrink-0 lg:grow-0 lg:pr-1.5"
           >
             <CodeErrorPanel
               activity_name={activity_name}
@@ -1263,7 +1282,7 @@ export default function WorkspacePage({ onOpenLogModal } = {}) {
             <div className="w-1 h-12 rounded-full bg-slate-300 group-hover:bg-[#2563EB] transition" />
           </div>
 
-          <div className="flex-1 min-w-0 min-h-0 lg:pl-1.5">
+          <div className="flex-1 min-w-0 min-h-[540px] lg:min-h-0 lg:pl-1.5">
             <ChatWindow
               messages={messages}
               follow_up_text={follow_up_text}
