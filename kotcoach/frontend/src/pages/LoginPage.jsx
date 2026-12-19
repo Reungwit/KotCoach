@@ -358,39 +358,6 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-3.5 space-y-2.5">
-              <p className="text-xs font-bold text-[#1E3A8A]">
-                การเรียนรู้ส่วนบุคคล: ต้องการให้ KotCoach เน้นหรือชำนาญด้านใดเป็นพิเศษ?
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {LEARNING_FOCUS_PRESETS.map((preset) => {
-                  const active = selected_presets.includes(preset)
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => toggle_preset(preset)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium border transition cursor-pointer ${
-                        active
-                          ? 'bg-[#2563EB] border-[#2563EB] text-white'
-                          : 'bg-white border-blue-200 text-slate-700 hover:border-[#2563EB]'
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  )
-                })}
-              </div>
-              <input
-                type="text"
-                value={custom_focus}
-                onChange={(e) => set_custom_focus(e.target.value)}
-                placeholder="หรือพิมพ์ความต้องการเพิ่มเติมเอง (เช่น อยากเข้าใจเรื่อง RecyclerView)..."
-                disabled={is_submitting}
-                className="w-full rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:border-[#2563EB] focus:outline-none"
-              />
-            </div>
-
             <label className="flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
               <input
                 type="checkbox"
